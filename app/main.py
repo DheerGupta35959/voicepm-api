@@ -1,0 +1,45 @@
+from __future__ import annotations
+
+from contextlib import asynccontextmanager
+import logging
+
+from fastapi import FastAPI
+
+from app.api.health import router as health_router
+from app.api.query import router as query_router
+from app.api.upload import router as upload_router
+from app.api.voice import router as voice_router
+from app.core.config import get_settings
+from app.core.database import init_db
+from app.core.logging import configure_logging, register_observability
+
+
+@asynccontextmanager
+async def lifespan(_: FastAPI):
+    configure_logging()
+    settings = get_settings()
+    try:
+        await init_db()
+    except Exception:
+        logging.getLogger("voicepm.startup").exception("Database init failed")
+        if settings.environment != "development":
+            raise
+    yield
+
+
+def create_app() -> FastAPI:
+    settings = get_settings()
+    app = FastAPI(
+        title=settings.app_name,
+        openapi_version="3.1.0",
+        lifespan=lifespan,
+    )
+    register_observability(app)
+    app.include_router(health_router)
+    app.include_router(upload_router)
+    app.include_router(query_router)
+    app.include_router(voice_router)
+    return app
+
+
+app = create_app()

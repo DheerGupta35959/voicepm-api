@@ -1,0 +1,86 @@
+from __future__ import annotations
+
+import uuid
+
+from fastapi import APIRouter, Depends, HTTPException
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.core.config import Settings, get_settings
+from app.core.database import get_db_session
+from app.repositories.document_repo import DocumentRepository
+from app.repositories.embedding_repo import EmbeddingRepository
+from app.schemas.query import QueryRequest
+from app.schemas.response import ConversationHistoryResponse, ConversationMessage, QueryResponse
+from app.services.embedding_service import EmbeddingService
+from app.services.llm_service import LlmService
+from app.services.rag_service import RagService
+
+
+router = APIRouter(prefix="/api", tags=["query"])
+
+
+def get_embedding_service(settings: Settings = Depends(get_settings)) -> EmbeddingService:
+    return EmbeddingService(settings)
+
+
+def get_llm_service(settings: Settings = Depends(get_settings)) -> LlmService:
+    return LlmService(settings)
+
+
+@router.post("/query", response_model=QueryResponse)
+async def query_document(
+    request: QueryRequest,
+    session: AsyncSession = Depends(get_db_session),
+    settings: Settings = Depends(get_settings),
+    embedding_service: EmbeddingService = Depends(get_embedding_service),
+    llm_service: LlmService = Depends(get_llm_service),
+) -> QueryResponse:
+    doc_repo = DocumentRepository(session)
+    document = await doc_repo.get_document(request.documentId)
+    if document is None:
+        raise HTTPException(status_code=404, detail="Document not found.")
+
+    if request.conversationId is None:
+        conversation = await doc_repo.create_conversation(document_id=request.documentId)
+    else:
+        conversation = await doc_repo.get_conversation(request.conversationId)
+        if conversation is None:
+            raise HTTPException(status_code=404, detail="Conversation not found.")
+        if conversation.document_id != request.documentId:
+            raise HTTPException(status_code=400, detail="Conversation does not belong to document.")
+
+    await doc_repo.add_message(conversation.id, role="user", content=request.message)
+
+    embedding_repo = EmbeddingRepository(session)
+    rag_service = RagService(
+        settings=settings,
+        embedding_service=embedding_service,
+        embedding_repo=embedding_repo,
+        llm_service=llm_service,
+    )
+    result = await rag_service.answer_question(document_id=request.documentId, question=request.message)
+
+    await doc_repo.add_message(conversation.id, role="assistant", content=result.answer)
+
+    return QueryResponse(
+        conversationId=conversation.id,
+        answer=result.answer,
+        structuredOutput=result.structuredOutput,
+    )
+
+
+@router.get("/conversations/{conversationId}", response_model=ConversationHistoryResponse)
+async def get_conversation_history(
+    conversationId: uuid.UUID,
+    session: AsyncSession = Depends(get_db_session),
+) -> ConversationHistoryResponse:
+    doc_repo = DocumentRepository(session)
+    conversation = await doc_repo.get_conversation(conversationId)
+    if conversation is None:
+        raise HTTPException(status_code=404, detail="Conversation not found.")
+    messages = await doc_repo.list_messages(conversationId)
+    return ConversationHistoryResponse(
+        messages=[
+            ConversationMessage(role=("user" if m.role == "user" else "assistant"), content=m.content) for m in messages
+        ]
+    )
