@@ -28,6 +28,10 @@ class VoiceQueryResponse(BaseModel):
     answer: str
 
 
+class LiveKitTokenResponse(BaseModel):
+    token: str
+
+
 def get_embedding_service(settings: Settings = Depends(get_settings)) -> EmbeddingService:
     return EmbeddingService(settings)
 
@@ -88,3 +92,37 @@ async def voice_query(
     )
     result = await rag_service.answer_question(document_id=documentId, question=transcription)
     return VoiceQueryResponse(transcription=transcription, answer=result.answer)
+
+
+@router.get("/token", response_model=LiveKitTokenResponse)
+async def get_livekit_token(
+    room: str | None = None,
+    documentId: uuid.UUID | None = None,
+    identity: str | None = None,
+    name: str | None = None,
+    settings: Settings = Depends(get_settings),
+) -> LiveKitTokenResponse:
+    if not settings.livekit_api_key or not settings.livekit_api_secret or not settings.livekit_url:
+        raise HTTPException(status_code=501, detail="LiveKit is not configured on this deployment.")
+    identity = identity or str(uuid.uuid4())
+    try:
+        from livekit import api as livekit_api
+    except Exception:
+        raise HTTPException(status_code=500, detail="LiveKit token dependency is not installed.")
+    resolved_room = room or (f"prd-{documentId}" if documentId else "voicepm")
+    token = (
+        livekit_api.AccessToken(settings.livekit_api_key, settings.livekit_api_secret)
+        .with_identity(identity)
+        .with_name(name or identity)
+        .with_grants(
+            livekit_api.VideoGrants(
+                room_join=True,
+                room=resolved_room,
+                can_publish=True,
+                can_subscribe=True,
+                can_publish_data=True,
+            )
+        )
+        .to_jwt()
+    )
+    return LiveKitTokenResponse(token=token)

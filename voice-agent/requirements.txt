@@ -1,0 +1,4 @@
+pipecat-ai[livekit,sarvam,silero]>=0.0.105
+pydantic>=2.7.0
+pydantic-settings>=2.2.1
+httpx>=0.27.0

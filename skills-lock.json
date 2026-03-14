@@ -1,0 +1,25 @@
+{
+  "version": 1,
+  "skills": {
+    "speech-to-text": {
+      "source": "sarvamai/skills",
+      "sourceType": "github",
+      "computedHash": "62d68da4694995fbcfb4d20f5e94ec3043e51c0f92b517aad3531ab0743b7578"
+    },
+    "text-to-speech": {
+      "source": "sarvamai/skills",
+      "sourceType": "github",
+      "computedHash": "578a9291846aaeb4bb49fe83150a594c72c005f4436e7ce3f3608ed42ae42b5c"
+    },
+    "translate": {
+      "source": "sarvamai/skills",
+      "sourceType": "github",
+      "computedHash": "b8ad60dfe56da39b2283573ae583b224241327f1540ae968ed2be5c5e66c814b"
+    },
+    "voice-agents": {
+      "source": "sarvamai/skills",
+      "sourceType": "github",
+      "computedHash": "7ef90244756b073119c9c3b1e9be7478a3fe649ba8e030ccbd8bff75f39a69ae"
+    }
+  }
+}

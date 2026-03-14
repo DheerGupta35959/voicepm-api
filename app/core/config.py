@@ -30,6 +30,10 @@ class Settings(BaseSettings):
     openai_embedding_model: str = Field("text-embedding-3-small", description="Embedding model (1536 dims).")
     openai_whisper_model: str = Field("whisper-1", description="Whisper transcription model.")
 
+    livekit_url: str | None = Field(None, description="LiveKit URL (ws://... or wss://...).")
+    livekit_api_key: str | None = Field(None, description="LiveKit API key for token generation.")
+    livekit_api_secret: str | None = Field(None, description="LiveKit API secret for token generation.")
+
     upload_dir: Path = Field(Path("./data/uploads"), description="Directory for uploaded documents.")
     max_upload_size_mb: int = Field(20, ge=1, le=200)
     allowed_extensions: set[str] = Field(default_factory=lambda: {"pdf", "txt", "md"})

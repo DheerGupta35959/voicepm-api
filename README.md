@@ -8,6 +8,29 @@ FastAPI backend for **VoicePM**: upload product documentation (PDF/TXT/MD), proc
 - PostgreSQL + pgvector
 - Redis + Celery
 - OpenAI-compatible API (chat + embeddings + Whisper)
+- LiveKit (WebRTC transport) + Pipecat (real-time voice agent pipeline)
+
+## Architecture
+
+The FastAPI service remains the RAG knowledge service. Real-time voice is provided by a separate service that joins a LiveKit room and calls the backend over HTTP.
+
+Frontend (Web App)
+│
+│ WebRTC
+▼
+LiveKit Server
+│
+▼
+Pipecat Voice Agent Service
+│
+│ HTTP
+▼
+FastAPI Backend (RAG knowledge service)
+│
+▼
+PostgreSQL + pgvector
+Redis
+Celery
 
 ## Local Run
 
@@ -38,6 +61,7 @@ Required:
 - `DATABASE_URL_SYNC` (sync, `postgresql+psycopg://...`) used by Celery worker
 - `REDIS_URL`
 - `OPENAI_API_KEY`
+- (optional) `LIVEKIT_URL`, `LIVEKIT_API_KEY`, `LIVEKIT_API_SECRET` (only needed for `/api/voice/token`)
 
 ### 4) Run API
 
@@ -64,7 +88,48 @@ celery -A app.workers.tasks.celery_app worker -l info
 - `POST /api/query`
 - `POST /api/voice/transcribe` (multipart form: `audio`)
 - `POST /api/voice/query` (multipart form: `audio`, `documentId`)
+- `GET /api/voice/token` (LiveKit join token; requires LiveKit env vars)
 - `GET /api/conversations/{conversationId}`
+
+## Docker Compose (Backend + Worker + LiveKit + Voice Agent)
+
+### 1) Configure env
+
+Set at minimum:
+
+- `OPENAI_API_KEY` (backend embeddings/chat + Whisper)
+- `SARVAM_API_KEY` (voice-agent STT + TTS)
+- `VOICEPM_DOCUMENT_ID` (optional if your `LIVEKIT_ROOM_NAME` includes the document UUID)
+
+Optional overrides:
+
+- `LIVEKIT_API_KEY`, `LIVEKIT_API_SECRET` (defaults: devkey/secret)
+- `OPENAI_BASE_URL` (OpenAI-compatible endpoint)
+- `LIVEKIT_ROOM_NAME` (defaults: voicepm)
+- `SARVAM_STT_MODEL` (default: saaras:v3)
+- `SARVAM_STT_MODE` (default: transcribe)
+- `SARVAM_STT_LANGUAGE_CODE` (default: unknown)
+- `SARVAM_TTS_MODEL` (default: bulbul:v3)
+- `SARVAM_TTS_VOICE` (optional)
+
+### 2) Run
+
+```bash
+docker compose up --build
+```
+
+- Backend docs: http://localhost:8000/docs
+- LiveKit: ws://localhost:7880
+
+### 3) LiveKit token for the frontend
+
+The backend can generate a room token (JWT) for a browser client:
+
+```bash
+curl "http://localhost:8000/api/voice/token?documentId=<DOCUMENT_UUID>"
+```
+
+This returns a token that joins room `prd-<DOCUMENT_UUID>`. The voice agent must join the same room (set `LIVEKIT_ROOM_NAME=prd-<DOCUMENT_UUID>`). If `VOICEPM_DOCUMENT_ID` is not set, the voice agent will extract the document UUID from the room name.
 
 ## Render (Free Tier) Deployment
 
