@@ -28,6 +28,26 @@ class DocumentRepository:
         result = await self._session.execute(select(Document).where(Document.id == document_id))
         return result.scalar_one_or_none()
 
+    async def update_document_status(
+        self,
+        document_id: uuid.UUID,
+        *,
+        status: str | None = None,
+        progress: int | None = None,
+        error_message: str | None = None,
+    ) -> Document | None:
+        document = await self.get_document(document_id)
+        if document is None:
+            return None
+        if status is not None:
+            document.status = status
+        if progress is not None:
+            document.progress = progress
+        document.error_message = error_message
+        await self._session.commit()
+        await self._session.refresh(document)
+        return document
+
     async def create_conversation(self, document_id: uuid.UUID) -> Conversation:
         conversation = Conversation(document_id=document_id)
         self._session.add(conversation)

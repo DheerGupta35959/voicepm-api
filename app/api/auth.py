@@ -91,6 +91,32 @@ async def login(
     return AuthResponse(user=UserResponse.model_validate(user, from_attributes=True), tokens=tokens)
 
 
+@router.get("/tenant-resolve")
+async def resolve_tenant_by_email(
+    email: str,
+    session: AsyncSession = Depends(get_tenant_session),
+) -> dict:
+    """Resolve tenant ID and name by user email."""
+    email = _normalize_email(email)
+    result = await session.execute(
+        select(User, Tenant)
+        .join(Tenant, User.tenant_id == Tenant.id)
+        .where(User.email == email)
+        .where(User.is_active == True)
+    )
+    user_tenant = result.first()
+    
+    if user_tenant is None:
+        raise HTTPException(status_code=404, detail="No active account found with this email.")
+    
+    user, tenant = user_tenant
+    return {
+        "tenantId": str(tenant.id),
+        "tenantName": tenant.name,
+        "email": user.email
+    }
+
+
 @router.post("/refresh", response_model=TokenPairResponse)
 async def refresh(
     request: RefreshRequest,

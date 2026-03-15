@@ -41,6 +41,21 @@ async def query_document(
     document = await doc_repo.get_document(request.documentId)
     if document is None:
         raise HTTPException(status_code=404, detail="Document not found.")
+    if document.status != "completed":
+        message = "Document is not ready for chat yet."
+        if document.status in {"pending", "processing"}:
+            message = "Document is still processing. Please wait until it reaches 100%."
+        if document.status == "failed":
+            message = "Document processing failed. Please re-upload the document."
+        raise HTTPException(
+            status_code=409,
+            detail={
+                "message": message,
+                "status": document.status,
+                "progress": document.progress,
+                "errorMessage": document.error_message,
+            },
+        )
 
     if request.conversationId is None:
         conversation = await doc_repo.create_conversation(document_id=request.documentId)

@@ -36,3 +36,20 @@ class UserListItem(BaseModel):
 
 class UserRolesUpdateRequest(BaseModel):
     roleIds: list[uuid.UUID] = Field(default_factory=list)
+
+
+class UserCreateRequest(BaseModel):
+    email: str = Field(min_length=1, max_length=320)
+    password: str = Field(min_length=8, max_length=255)
+    isActive: bool = Field(default=True, alias="is_active")
+    roleIds: list[uuid.UUID] = Field(default_factory=list)
+
+    model_config = {"populate_by_name": True}
+
+
+class UserUpdateRequest(BaseModel):
+    email: str | None = Field(default=None, min_length=1, max_length=320)
+    isActive: bool | None = Field(default=None, alias="is_active")
+    roleIds: list[uuid.UUID] | None = Field(default=None)
+
+    model_config = {"populate_by_name": True}

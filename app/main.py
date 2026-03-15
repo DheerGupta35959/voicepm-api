@@ -2,6 +2,11 @@ from __future__ import annotations
 
 from contextlib import asynccontextmanager
 import logging
+import multiprocessing
+
+# Required for uvicorn reload to work properly with Python 3.13+
+if __name__ == '__main__':
+    multiprocessing.freeze_support()
 
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
@@ -38,7 +43,14 @@ def create_app() -> FastAPI:
         openapi_version="3.1.0",
         lifespan=lifespan,
     )
-    allow_origins = settings.cors_allow_origins
+    
+    # Configure CORS
+    if settings.cors_allow_all or settings.environment == "development":
+        # Allow all origins in development mode or when explicitly enabled
+        allow_origins = ["*"]
+    else:
+        allow_origins = settings.cors_allow_origins
+    
     app.add_middleware(
         CORSMiddleware,
         allow_origins=allow_origins,

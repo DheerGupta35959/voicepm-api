@@ -23,7 +23,7 @@ async def test_query_endpoint_returns_answer_and_persists_messages(client, db_se
     monkeypatch.setattr(EmbeddingService, "embed_query", fake_embed_query)
     monkeypatch.setattr(LlmService, "generate", fake_generate)
 
-    doc = Document(filename="prd.txt")
+    doc = Document(filename="prd.txt", status="completed", progress=100)
     db_session.add(doc)
     await db_session.commit()
     await db_session.refresh(doc)
@@ -60,7 +60,7 @@ async def test_query_endpoint_returns_answer_and_persists_messages(client, db_se
 
 
 @pytest.mark.asyncio
-async def test_query_endpoint_returns_processing_message_when_no_chunks(client, db_session, monkeypatch):
+async def test_query_endpoint_blocks_chat_when_document_not_completed(client, db_session, monkeypatch):
     from app.models.document import Document
     from app.services.embedding_service import EmbeddingService
     from app.services.llm_service import LlmService
@@ -83,10 +83,10 @@ async def test_query_endpoint_returns_processing_message_when_no_chunks(client, 
         "/api/query",
         json={"documentId": str(doc.id), "message": "What is this doc about?", "conversationId": None},
     )
-    assert resp.status_code == 200, resp.text
+    assert resp.status_code == 409, resp.text
     body = resp.json()
-    assert "processed documentation" in body["answer"]
-    assert body["structuredOutput"] is None
+    assert body["detail"]["status"] in {"pending", "processing"}
+    assert "processing" in body["detail"]["message"].lower()
 
 
 @pytest.mark.asyncio
@@ -104,7 +104,7 @@ async def test_conversation_history_endpoint_returns_messages(client, db_session
     monkeypatch.setattr(EmbeddingService, "embed_query", fake_embed_query)
     monkeypatch.setattr(LlmService, "generate", fake_generate)
 
-    doc = Document(filename="prd.txt")
+    doc = Document(filename="prd.txt", status="completed", progress=100)
     db_session.add(doc)
     await db_session.commit()
     await db_session.refresh(doc)

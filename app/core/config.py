@@ -25,6 +25,7 @@ class Settings(BaseSettings):
     redis_url: str = Field(..., description="Redis URL, used for Celery broker/backend.")
 
     cors_allow_origins: list[str] = Field(default_factory=lambda: ["http://localhost:5173", "http://localhost:3000"])
+    cors_allow_all: bool = Field(False, description="Allow all origins (development only).")
 
     jwt_secret_key: str = Field("dev-secret", description="JWT signing key.")
     jwt_algorithm: str = Field("HS256", description="JWT signing algorithm.")

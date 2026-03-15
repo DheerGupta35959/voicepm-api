@@ -24,7 +24,8 @@ async def test_upload_endpoint_enqueues_job(client, monkeypatch):
     )
     assert resp.status_code == 200, resp.text
     body = resp.json()
-    assert body["status"] == "processing"
+    assert body["status"] == "pending"
+    assert body["progress"] == 0
     assert "documentId" in body
 
     assert len(calls) == 1

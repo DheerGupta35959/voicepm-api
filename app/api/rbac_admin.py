@@ -8,6 +8,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.rbac import require_permission, seed_global_permissions
+from app.core.security import hash_password
 from app.core.tenancy import get_tenant_session, require_tenant_id
 from app.models.identity import Permission, Role, RolePermission, User, UserRole
 from app.schemas.rbac import (
@@ -15,8 +16,10 @@ from app.schemas.rbac import (
     RoleCreateRequest,
     RolePermissionsUpdateRequest,
     RoleResponse,
+    UserCreateRequest,
     UserListItem,
     UserRolesUpdateRequest,
+    UserUpdateRequest,
 )
 
 
@@ -116,3 +119,121 @@ async def set_user_roles(
     session.add_all([UserRole(user_id=user.id, role_id=rid) for rid in request.roleIds])
     await session.commit()
     return UserListItem.model_validate(user, from_attributes=True)
+
+
+@router.post("/users", response_model=UserListItem)
+async def create_user(
+    request: UserCreateRequest,
+    tenant_id: uuid.UUID = Depends(require_tenant_id),
+    _perm=Depends(require_permission("rbac", "write")),
+    session: AsyncSession = Depends(get_tenant_session),
+) -> UserListItem:
+    email = request.email.strip().lower()
+    
+    # Check if user already exists in this tenant
+    existing_user = await session.execute(
+        select(User).where(User.email == email).where(User.tenant_id == tenant_id)
+    )
+    if existing_user.scalar_one_or_none():
+        raise HTTPException(status_code=409, detail="Email already registered in this tenant.")
+    
+    # Create new user
+    user = User(
+        email=email,
+        password_hash=hash_password(request.password),
+        is_active=request.isActive,
+        tenant_id=tenant_id
+    )
+    session.add(user)
+    try:
+        await session.commit()
+    except IntegrityError:
+        await session.rollback()
+        raise HTTPException(status_code=409, detail="Email already registered in this tenant.")
+    await session.refresh(user)
+    
+    # Assign roles if provided
+    if request.roleIds:
+        roles = (await session.execute(select(Role).where(Role.id.in_(request.roleIds)))).scalars().all()
+        found_ids = {r.id for r in roles}
+        missing = [str(rid) for rid in request.roleIds if rid not in found_ids]
+        if missing:
+            raise HTTPException(status_code=400, detail=f"Unknown roles: {', '.join(missing)}")
+        session.add_all([UserRole(user_id=user.id, role_id=rid) for rid in request.roleIds])
+        await session.commit()
+    
+    return UserListItem.model_validate(user, from_attributes=True)
+
+
+@router.get("/users/{user_id}", response_model=UserListItem)
+async def get_user(
+    user_id: uuid.UUID,
+    _perm=Depends(require_permission("rbac", "read")),
+    session: AsyncSession = Depends(get_tenant_session),
+) -> UserListItem:
+    user = (await session.execute(select(User).where(User.id == user_id))).scalar_one_or_none()
+    if user is None:
+        raise HTTPException(status_code=404, detail="User not found.")
+    return UserListItem.model_validate(user, from_attributes=True)
+
+
+@router.put("/users/{user_id}", response_model=UserListItem)
+async def update_user(
+    user_id: uuid.UUID,
+    request: UserUpdateRequest,
+    _perm=Depends(require_permission("rbac", "write")),
+    session: AsyncSession = Depends(get_tenant_session),
+) -> UserListItem:
+    user = (await session.execute(select(User).where(User.id == user_id))).scalar_one_or_none()
+    if user is None:
+        raise HTTPException(status_code=404, detail="User not found.")
+    
+    # Update email if provided
+    if request.email is not None:
+        email = request.email.strip().lower()
+        # Check if email is already taken by another user in same tenant
+        existing = await session.execute(
+            select(User).where(User.email == email).where(User.id != user_id).where(User.tenant_id == user.tenant_id)
+        )
+        if existing.scalar_one_or_none():
+            raise HTTPException(status_code=409, detail="Email already registered in this tenant.")
+        user.email = email
+    
+    # Update isActive status if provided
+    if request.isActive is not None:
+        user.is_active = request.isActive
+    
+    # Update roles if provided
+    if request.roleIds is not None:
+        await session.execute(delete(UserRole).where(UserRole.user_id == user.id))
+        if request.roleIds:
+            roles = (await session.execute(select(Role).where(Role.id.in_(request.roleIds)))).scalars().all()
+            found_ids = {r.id for r in roles}
+            missing = [str(rid) for rid in request.roleIds if rid not in found_ids]
+            if missing:
+                raise HTTPException(status_code=400, detail=f"Unknown roles: {', '.join(missing)}")
+            session.add_all([UserRole(user_id=user.id, role_id=rid) for rid in request.roleIds])
+    
+    try:
+        await session.commit()
+    except IntegrityError:
+        await session.rollback()
+        raise HTTPException(status_code=409, detail="Email already registered in this tenant.")
+    
+    await session.refresh(user)
+    return UserListItem.model_validate(user, from_attributes=True)
+
+
+@router.delete("/users/{user_id}")
+async def delete_user(
+    user_id: uuid.UUID,
+    _perm=Depends(require_permission("rbac", "write")),
+    session: AsyncSession = Depends(get_tenant_session),
+):
+    user = (await session.execute(select(User).where(User.id == user_id))).scalar_one_or_none()
+    if user is None:
+        raise HTTPException(status_code=404, detail="User not found.")
+    
+    await session.delete(user)
+    await session.commit()
+    return {"message": "User deleted successfully."}

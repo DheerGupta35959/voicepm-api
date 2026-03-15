@@ -41,7 +41,7 @@ async def test_voice_query_endpoint(client, db_session, monkeypatch):
     monkeypatch.setattr(EmbeddingService, "embed_query", fake_embed_query)
     monkeypatch.setattr(LlmService, "generate", fake_generate)
 
-    doc = Document(filename="prd.txt")
+    doc = Document(filename="prd.txt", status="completed", progress=100)
     db_session.add(doc)
     await db_session.commit()
     await db_session.refresh(doc)
