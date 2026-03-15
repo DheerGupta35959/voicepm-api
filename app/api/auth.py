@@ -133,7 +133,8 @@ async def refresh(
     except ValueError:
         raise HTTPException(status_code=401, detail="Invalid token.")
 
-    if payload.get("type") != "refresh":
+    token_type = payload.get("type") or payload.get("typ")
+    if token_type != "refresh":
         raise HTTPException(status_code=401, detail="Invalid token type.")
 
     try:

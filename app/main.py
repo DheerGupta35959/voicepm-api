@@ -3,6 +3,8 @@ from __future__ import annotations
 from contextlib import asynccontextmanager
 import logging
 import multiprocessing
+import os
+from pathlib import Path
 
 # Required for uvicorn reload to work properly with Python 3.13+
 if __name__ == '__main__':
@@ -10,6 +12,7 @@ if __name__ == '__main__':
 
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
+from sqlalchemy import select
 
 from app.api.auth import router as auth_router
 from app.api.health import router as health_router
@@ -19,8 +22,41 @@ from app.api.tenants import router as tenants_router
 from app.api.upload import router as upload_router
 from app.api.voice import router as voice_router
 from app.core.config import get_settings
-from app.core.database import init_db
+from app.core.database import get_async_sessionmaker, init_db
 from app.core.logging import configure_logging, register_observability
+from app.models.document import Document
+
+
+async def requeue_incomplete_documents() -> None:
+    settings = get_settings()
+    sessionmaker_ = get_async_sessionmaker()
+    async with sessionmaker_() as session:
+        result = await session.execute(select(Document).where(Document.status.in_(("pending", "processing"))))
+        documents = list(result.scalars().all())
+        if not documents:
+            return
+
+        from app.workers.tasks import process_document
+
+        for document in documents:
+            if document.status == "completed":
+                continue
+            if int(document.progress or 0) >= 100:
+                continue
+
+            stored_name = f"{document.id}_{Path(document.filename).name}"
+            file_path = settings.upload_dir / stored_name
+            if not file_path.exists():
+                document.status = "failed"
+                document.error_message = "Uploaded file missing on server; please re-upload."
+                continue
+
+            document.status = "pending"
+            document.progress = 0
+            document.error_message = None
+            process_document.delay(str(document.id), str(file_path))
+
+        await session.commit()
 
 
 @asynccontextmanager
@@ -33,6 +69,11 @@ async def lifespan(_: FastAPI):
         logging.getLogger("voicepm.startup").exception("Database init failed")
         if settings.environment != "development":
             raise
+    if settings.environment != "test" and os.environ.get("PYTEST_CURRENT_TEST") is None:
+        try:
+            await requeue_incomplete_documents()
+        except Exception:
+            logging.getLogger("voicepm.startup").exception("Requeue incomplete documents failed")
     yield
 
 

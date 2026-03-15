@@ -30,7 +30,8 @@ async def get_current_user(
     except ValueError:
         raise HTTPException(status_code=401, detail="Invalid token.")
 
-    if payload.get("type") != "access":
+    token_type = payload.get("type") or payload.get("typ")
+    if token_type != "access":
         raise HTTPException(status_code=401, detail="Invalid token type.")
 
     try:

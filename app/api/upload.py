@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 import json
 import uuid
 from pathlib import Path
@@ -7,6 +8,7 @@ from pathlib import Path
 from fastapi import APIRouter, Depends, File, HTTPException, UploadFile, WebSocket, WebSocketDisconnect
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
+from starlette.websockets import WebSocketState
 
 from app.core.config import Settings, get_settings
 from app.core.database import get_async_sessionmaker
@@ -111,7 +113,8 @@ async def documents_ws(websocket: WebSocket) -> None:
         await websocket.close(code=4401)
         return
 
-    if payload.get("type") != "access":
+    token_type = payload.get("type") or payload.get("typ")
+    if token_type != "access":
         await websocket.close(code=4401)
         return
 
@@ -140,7 +143,7 @@ async def documents_ws(websocket: WebSocket) -> None:
         repo = DocumentRepository(session)
         docs = await repo.list_documents()
         snapshot = [
-            DocumentListItem.model_validate(d, from_attributes=True).model_dump(by_alias=True) for d in docs
+            DocumentListItem.model_validate(d, from_attributes=True).model_dump(by_alias=True, mode="json") for d in docs
         ]
         await websocket.send_json({"type": "snapshot", "documents": snapshot})
 
@@ -149,8 +152,12 @@ async def documents_ws(websocket: WebSocket) -> None:
     channel = f"voicepm:tenant:{tenant_id}:documents"
     await pubsub.subscribe(channel)
     try:
-        async for message in pubsub.listen():
+        while True:
+            if websocket.client_state != WebSocketState.CONNECTED:
+                return
+            message = await pubsub.get_message(ignore_subscribe_messages=True, timeout=1.0)
             if message is None:
+                await asyncio.sleep(0.05)
                 continue
             if message.get("type") != "message":
                 continue
@@ -161,9 +168,10 @@ async def documents_ws(websocket: WebSocket) -> None:
                 doc = json.loads(raw)
             except Exception:
                 continue
-            await websocket.send_json({"type": "update", "document": doc})
-    except WebSocketDisconnect:
-        return
+            try:
+                await websocket.send_json({"type": "update", "document": doc})
+            except WebSocketDisconnect:
+                return
     finally:
         try:
             await pubsub.unsubscribe(channel)

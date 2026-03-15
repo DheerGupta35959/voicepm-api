@@ -23,6 +23,7 @@ logger = logging.getLogger("voicepm.worker")
 settings = get_settings()
 
 _redis_client: redis.Redis | None = None
+_LOCK_TTL_SECONDS = 300
 
 
 def _get_redis() -> redis.Redis:
@@ -63,6 +64,10 @@ celery_app.conf.update(
     result_serializer="json",
     task_track_started=True,
     broker_connection_retry_on_startup=True,
+    task_acks_late=True,
+    task_reject_on_worker_lost=True,
+    worker_prefetch_multiplier=1,
+    broker_transport_options={"visibility_timeout": 3600},
 )
 
 
@@ -75,14 +80,37 @@ def _open_session() -> Session:
 def process_document(document_id: str, file_path: str) -> None:
     doc_id = uuid.UUID(document_id)
     path = Path(file_path)
-    if not path.exists():
-        raise FileNotFoundError(str(path))
+    lock_key = f"voicepm:document:{document_id}:lock"
+    lock_value = str(uuid.uuid4())
+    try:
+        acquired = _get_redis().set(lock_key, lock_value, nx=True, ex=_LOCK_TTL_SECONDS)
+    except Exception:
+        acquired = True
+    if not acquired:
+        try:
+            celery_app.send_task("voicepm.process_document", args=[document_id, file_path], countdown=30)
+        except Exception:
+            pass
+        return
 
     session = _open_session()
     try:
+        if not path.exists():
+            document = session.execute(select(Document).where(Document.id == doc_id)).scalar_one_or_none()
+            if document is None:
+                logger.warning("Document missing document_id=%s", document_id)
+                return
+            document.status = "failed"
+            document.error_message = f"Uploaded file missing on server: {path}"
+            session.commit()
+            _publish_document_update(document)
+            return
+
         document = session.execute(select(Document).where(Document.id == doc_id)).scalar_one_or_none()
         if document is None:
             logger.warning("Document missing document_id=%s", document_id)
+            return
+        if document.status == "completed":
             return
 
         document.status = "processing"
@@ -90,6 +118,10 @@ def process_document(document_id: str, file_path: str) -> None:
         document.error_message = None
         session.commit()
         _publish_document_update(document)
+        try:
+            _get_redis().expire(lock_key, _LOCK_TTL_SECONDS)
+        except Exception:
+            pass
 
         processor = DocumentProcessor(settings)
         try:
@@ -105,6 +137,10 @@ def process_document(document_id: str, file_path: str) -> None:
         document.progress = 5
         session.commit()
         _publish_document_update(document)
+        try:
+            _get_redis().expire(lock_key, _LOCK_TTL_SECONDS)
+        except Exception:
+            pass
 
         chunks = processor.chunk_text(text)
         if not chunks:
@@ -119,6 +155,10 @@ def process_document(document_id: str, file_path: str) -> None:
         document.progress = 10
         session.commit()
         _publish_document_update(document)
+        try:
+            _get_redis().expire(lock_key, _LOCK_TTL_SECONDS)
+        except Exception:
+            pass
 
         client = OpenAI(**settings.to_openai_kwargs())
 
@@ -133,10 +173,18 @@ def process_document(document_id: str, file_path: str) -> None:
             document.progress = 10 + int((done / total) * 80)
             session.commit()
             _publish_document_update(document)
+            try:
+                _get_redis().expire(lock_key, _LOCK_TTL_SECONDS)
+            except Exception:
+                pass
 
         document.progress = max(document.progress, 90)
         session.commit()
         _publish_document_update(document)
+        try:
+            _get_redis().expire(lock_key, _LOCK_TTL_SECONDS)
+        except Exception:
+            pass
 
         session.execute(
             delete(DocumentChunk).where(DocumentChunk.document_id == doc_id, DocumentChunk.tenant_id == document.tenant_id)
@@ -170,4 +218,10 @@ def process_document(document_id: str, file_path: str) -> None:
             pass
         raise
     finally:
+        try:
+            current = _get_redis().get(lock_key)
+            if current == lock_value:
+                _get_redis().delete(lock_key)
+        except Exception:
+            pass
         session.close()
