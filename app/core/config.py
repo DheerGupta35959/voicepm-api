@@ -4,7 +4,7 @@ from functools import lru_cache
 from pathlib import Path
 from typing import Any, Literal
 
-from pydantic import AnyUrl, Field
+from pydantic import AnyUrl, Field, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -24,11 +24,31 @@ class Settings(BaseSettings):
     )
     redis_url: str = Field(..., description="Redis URL, used for Celery broker/backend.")
 
+    cors_allow_origins: list[str] = Field(default_factory=lambda: ["http://localhost:5173", "http://localhost:3000"])
+
+    jwt_secret_key: str = Field("dev-secret", description="JWT signing key.")
+    jwt_algorithm: str = Field("HS256", description="JWT signing algorithm.")
+    jwt_issuer: str = Field("voicepm", description="JWT issuer (iss).")
+    jwt_access_token_minutes: int = Field(15, ge=1, le=1440)
+    jwt_refresh_token_days: int = Field(30, ge=1, le=365)
+
     openai_api_key: str = Field(..., description="OpenAI API key.")
     openai_base_url: AnyUrl = Field("https://api.openai.com/v1", description="OpenAI-compatible base URL.")
     openai_chat_model: str = Field("gpt-4o-mini", description="Chat completion model.")
     openai_embedding_model: str = Field("text-embedding-3-small", description="Embedding model (1536 dims).")
     openai_whisper_model: str = Field("whisper-1", description="Whisper transcription model.")
+
+    stt_provider: Literal["openai", "sarvam"] = Field("openai", description="Speech-to-text provider.")
+    sarvam_api_key: str | None = Field(None, description="Sarvam API key for speech-to-text.")
+    sarvam_stt_model: str = Field("saaras:v3", description="Sarvam STT model identifier.")
+    sarvam_stt_mode: Literal["transcribe", "translate", "verbatim", "translit", "codemix"] = Field(
+        "transcribe",
+        description="Sarvam STT output mode (saaras:v3).",
+    )
+    sarvam_stt_language_code: str | None = Field(
+        "unknown",
+        description="Sarvam STT language code in BCP-47 format (or 'unknown' for auto-detect).",
+    )
 
     livekit_url: str | None = Field(None, description="LiveKit URL (ws://... or wss://...).")
     livekit_api_key: str | None = Field(None, description="LiveKit API key for token generation.")
@@ -43,6 +63,12 @@ class Settings(BaseSettings):
     rag_top_k: int = Field(5, ge=1, le=20)
 
     request_timeout_seconds: float = Field(30.0, ge=1.0, le=300.0)
+
+    @model_validator(mode="after")
+    def _validate_secrets(self) -> "Settings":
+        if self.environment == "production" and self.jwt_secret_key == "dev-secret":
+            raise ValueError("JWT_SECRET_KEY must be set in production.")
+        return self
 
     def ensure_dirs(self) -> None:
         self.upload_dir.mkdir(parents=True, exist_ok=True)

@@ -1,0 +1,127 @@
+from __future__ import annotations
+
+import uuid
+from datetime import datetime, timezone
+
+from sqlalchemy import Boolean, DateTime, ForeignKey, String, UniqueConstraint
+from sqlalchemy.dialects.postgresql import UUID
+from sqlalchemy.orm import Mapped, mapped_column, relationship
+
+from app.core.database import Base, TenantScopedMixin
+
+
+class Tenant(Base):
+    __tablename__ = "tenants"
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    name: Mapped[str] = mapped_column(String(200), nullable=False, unique=True)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        nullable=False,
+        default=lambda: datetime.now(timezone.utc),
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        nullable=False,
+        default=lambda: datetime.now(timezone.utc),
+        onupdate=lambda: datetime.now(timezone.utc),
+    )
+
+    users: Mapped[list["User"]] = relationship(back_populates="tenant", cascade="all, delete-orphan", lazy="selectin")
+    roles: Mapped[list["Role"]] = relationship(back_populates="tenant", cascade="all, delete-orphan", lazy="selectin")
+
+
+class User(Base, TenantScopedMixin):
+    __tablename__ = "users"
+    __table_args__ = (UniqueConstraint("tenant_id", "email", name="uq_users_tenant_email"),)
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    email: Mapped[str] = mapped_column(String(320), nullable=False)
+    password_hash: Mapped[str] = mapped_column(String(255), nullable=False)
+    is_active: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        nullable=False,
+        default=lambda: datetime.now(timezone.utc),
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        nullable=False,
+        default=lambda: datetime.now(timezone.utc),
+        onupdate=lambda: datetime.now(timezone.utc),
+    )
+
+    tenant: Mapped["Tenant"] = relationship(back_populates="users", lazy="selectin")
+    user_roles: Mapped[list["UserRole"]] = relationship(back_populates="user", cascade="all, delete-orphan")
+    roles: Mapped[list["Role"]] = relationship(
+        secondary="user_roles",
+        back_populates="users",
+        lazy="selectin",
+        viewonly=True,
+    )
+
+
+class Role(Base, TenantScopedMixin):
+    __tablename__ = "roles"
+    __table_args__ = (UniqueConstraint("tenant_id", "name", name="uq_roles_tenant_name"),)
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    name: Mapped[str] = mapped_column(String(100), nullable=False)
+
+    tenant: Mapped["Tenant"] = relationship(back_populates="roles", lazy="selectin")
+    role_permissions: Mapped[list["RolePermission"]] = relationship(
+        back_populates="role", cascade="all, delete-orphan", lazy="selectin"
+    )
+    user_roles: Mapped[list["UserRole"]] = relationship(back_populates="role", cascade="all, delete-orphan", lazy="selectin")
+
+    permissions: Mapped[list["Permission"]] = relationship(
+        secondary="role_permissions",
+        back_populates="roles",
+        lazy="selectin",
+        viewonly=True,
+    )
+    users: Mapped[list["User"]] = relationship(
+        secondary="user_roles",
+        back_populates="roles",
+        lazy="selectin",
+        viewonly=True,
+    )
+
+
+class Permission(Base):
+    __tablename__ = "permissions"
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    name: Mapped[str] = mapped_column(String(200), nullable=False, unique=True)
+
+    role_permissions: Mapped[list["RolePermission"]] = relationship(
+        back_populates="permission", cascade="all, delete-orphan", lazy="selectin"
+    )
+    roles: Mapped[list["Role"]] = relationship(
+        secondary="role_permissions",
+        back_populates="permissions",
+        lazy="selectin",
+        viewonly=True,
+    )
+
+
+class RolePermission(Base):
+    __tablename__ = "role_permissions"
+
+    role_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), ForeignKey("roles.id", ondelete="CASCADE"), primary_key=True)
+    permission_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("permissions.id", ondelete="CASCADE"), primary_key=True
+    )
+
+    role: Mapped["Role"] = relationship(back_populates="role_permissions", lazy="selectin")
+    permission: Mapped["Permission"] = relationship(back_populates="role_permissions", lazy="selectin")
+
+
+class UserRole(Base):
+    __tablename__ = "user_roles"
+
+    user_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), ForeignKey("users.id", ondelete="CASCADE"), primary_key=True)
+    role_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), ForeignKey("roles.id", ondelete="CASCADE"), primary_key=True)
+
+    user: Mapped["User"] = relationship(back_populates="user_roles", lazy="selectin")
+    role: Mapped["Role"] = relationship(back_populates="user_roles", lazy="selectin")

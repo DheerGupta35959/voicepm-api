@@ -4,9 +4,13 @@ from contextlib import asynccontextmanager
 import logging
 
 from fastapi import FastAPI
+from fastapi.middleware.cors import CORSMiddleware
 
+from app.api.auth import router as auth_router
 from app.api.health import router as health_router
 from app.api.query import router as query_router
+from app.api.rbac_admin import router as rbac_router
+from app.api.tenants import router as tenants_router
 from app.api.upload import router as upload_router
 from app.api.voice import router as voice_router
 from app.core.config import get_settings
@@ -34,8 +38,20 @@ def create_app() -> FastAPI:
         openapi_version="3.1.0",
         lifespan=lifespan,
     )
+    allow_origins = settings.cors_allow_origins
+    app.add_middleware(
+        CORSMiddleware,
+        allow_origins=allow_origins,
+        allow_credentials=True,
+        allow_methods=["*"],
+        allow_headers=["*"],
+        expose_headers=["*"],
+    )
     register_observability(app)
+    app.include_router(auth_router)
     app.include_router(health_router)
+    app.include_router(rbac_router)
+    app.include_router(tenants_router)
     app.include_router(upload_router)
     app.include_router(query_router)
     app.include_router(voice_router)

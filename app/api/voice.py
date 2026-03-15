@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import logging
 import uuid
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile
@@ -7,7 +8,8 @@ from pydantic import BaseModel
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import Settings, get_settings
-from app.core.database import get_db_session
+from app.core.rbac import require_permission
+from app.core.tenancy import get_tenant_session
 from app.repositories.document_repo import DocumentRepository
 from app.repositories.embedding_repo import EmbeddingRepository
 from app.services.embedding_service import EmbeddingService
@@ -17,6 +19,7 @@ from app.services.voice_service import VoiceService
 
 
 router = APIRouter(prefix="/api/voice", tags=["voice"])
+logger = logging.getLogger("voicepm.voice")
 
 
 class TranscriptionResponse(BaseModel):
@@ -60,7 +63,11 @@ async def transcribe(
 ) -> TranscriptionResponse:
     audio_bytes = await _read_limited(audio, settings.max_upload_size_bytes())
     filename = audio.filename or "audio"
-    text = await voice_service.transcribe_audio(audio_bytes, filename=filename, content_type=audio.content_type)
+    try:
+        text = await voice_service.transcribe_audio(audio_bytes, filename=filename, content_type=audio.content_type)
+    except Exception:
+        logger.exception("Voice transcription failed filename=%s content_type=%s", filename, audio.content_type)
+        raise HTTPException(status_code=502, detail="Transcription failed. Check STT provider configuration.")
     return TranscriptionResponse(text=text)
 
 
@@ -68,7 +75,8 @@ async def transcribe(
 async def voice_query(
     audio: UploadFile = File(...),
     documentId: uuid.UUID = Form(...),
-    session: AsyncSession = Depends(get_db_session),
+    _perm=Depends(require_permission("voice", "execute")),
+    session: AsyncSession = Depends(get_tenant_session),
     settings: Settings = Depends(get_settings),
     embedding_service: EmbeddingService = Depends(get_embedding_service),
     llm_service: LlmService = Depends(get_llm_service),
@@ -81,7 +89,11 @@ async def voice_query(
 
     audio_bytes = await _read_limited(audio, settings.max_upload_size_bytes())
     filename = audio.filename or "audio"
-    transcription = await voice_service.transcribe_audio(audio_bytes, filename=filename, content_type=audio.content_type)
+    try:
+        transcription = await voice_service.transcribe_audio(audio_bytes, filename=filename, content_type=audio.content_type)
+    except Exception:
+        logger.exception("Voice query transcription failed filename=%s content_type=%s", filename, audio.content_type)
+        raise HTTPException(status_code=502, detail="Transcription failed. Check STT provider configuration.")
 
     embedding_repo = EmbeddingRepository(session)
     rag_service = RagService(

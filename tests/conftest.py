@@ -25,6 +25,7 @@ def env() -> dict[str, str]:
     env = _require_postgres_env()
     os.environ.setdefault("REDIS_URL", "redis://localhost:6379/0")
     os.environ.setdefault("OPENAI_API_KEY", "test")
+    os.environ.setdefault("JWT_SECRET_KEY", "test-secret")
     os.environ.setdefault("ENVIRONMENT", "test")
     os.environ.setdefault("UPLOAD_DIR", tempfile.mkdtemp(prefix="voicepm_uploads_"))
     return env
@@ -44,16 +45,31 @@ async def app(env: dict[str, str]):
 
 @pytest.fixture(scope="session")
 async def sessionmaker(app) -> Any:
-    from app.core.database import get_async_sessionmaker, init_db
+    import pathlib
 
-    await init_db()
+    from alembic import command
+    from alembic.config import Config
+
+    from app.core.database import get_async_sessionmaker
+
+    ini_path = pathlib.Path(__file__).resolve().parents[1] / "alembic.ini"
+    cfg = Config(str(ini_path))
+    cfg.set_main_option("sqlalchemy.url", os.environ["DATABASE_URL_SYNC"])
+    command.upgrade(cfg, "head")
     return get_async_sessionmaker()
 
 
 @pytest.fixture(autouse=True)
 async def _clean_db(sessionmaker) -> AsyncIterator[None]:
     async with sessionmaker() as session:
-        await session.execute(text("TRUNCATE TABLE messages, conversations, document_chunks, documents RESTART IDENTITY CASCADE"))
+        await session.execute(
+            text(
+                "TRUNCATE TABLE "
+                "user_roles, role_permissions, roles, users, permissions, "
+                "messages, conversations, document_chunks, documents, tenants "
+                "RESTART IDENTITY CASCADE"
+            )
+        )
         await session.commit()
     yield
 
@@ -67,11 +83,38 @@ async def db_session(sessionmaker) -> AsyncIterator[AsyncSession]:
 @pytest.fixture
 async def client(app, db_session) -> AsyncIterator[AsyncClient]:
     from app.core.database import get_db_session
+    from app.core.rbac import ensure_default_roles_for_tenant
+    from app.core.security import create_access_token
+    from app.models.identity import Tenant, Role, User, UserRole
+    from app.core.config import get_settings
+    from sqlalchemy import select
 
     async def override_get_db_session() -> AsyncIterator[AsyncSession]:
         yield db_session
 
     app.dependency_overrides[get_db_session] = override_get_db_session
-    async with AsyncClient(app=app, base_url="http://test") as ac:
+
+    settings = get_settings()
+    tenant = Tenant(name="test-tenant")
+    db_session.add(tenant)
+    await db_session.commit()
+    await db_session.refresh(tenant)
+
+    await ensure_default_roles_for_tenant(db_session, tenant.id)
+
+    db_session.info["tenant_id"] = tenant.id
+
+    role = (await db_session.execute(select(Role).where(Role.name == "member"))).scalar_one()
+    user = User(email="member@test.local", password_hash="x", is_active=True)
+    db_session.add(user)
+    await db_session.commit()
+    await db_session.refresh(user)
+    db_session.add(UserRole(user_id=user.id, role_id=role.id))
+    await db_session.commit()
+
+    token = create_access_token(user_id=user.id, tenant_id=tenant.id, settings=settings)
+    headers = {"X-Tenant-ID": str(tenant.id), "Authorization": f"Bearer {token}"}
+
+    async with AsyncClient(app=app, base_url="http://test", headers=headers) as ac:
         yield ac
     app.dependency_overrides.clear()

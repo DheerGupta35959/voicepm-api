@@ -6,7 +6,8 @@ from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import Settings, get_settings
-from app.core.database import get_db_session
+from app.core.rbac import require_permission
+from app.core.tenancy import get_tenant_session
 from app.repositories.document_repo import DocumentRepository
 from app.repositories.embedding_repo import EmbeddingRepository
 from app.schemas.query import QueryRequest
@@ -30,7 +31,8 @@ def get_llm_service(settings: Settings = Depends(get_settings)) -> LlmService:
 @router.post("/query", response_model=QueryResponse)
 async def query_document(
     request: QueryRequest,
-    session: AsyncSession = Depends(get_db_session),
+    _perm=Depends(require_permission("query", "execute")),
+    session: AsyncSession = Depends(get_tenant_session),
     settings: Settings = Depends(get_settings),
     embedding_service: EmbeddingService = Depends(get_embedding_service),
     llm_service: LlmService = Depends(get_llm_service),
@@ -72,7 +74,8 @@ async def query_document(
 @router.get("/conversations/{conversationId}", response_model=ConversationHistoryResponse)
 async def get_conversation_history(
     conversationId: uuid.UUID,
-    session: AsyncSession = Depends(get_db_session),
+    _perm=Depends(require_permission("query", "execute")),
+    session: AsyncSession = Depends(get_tenant_session),
 ) -> ConversationHistoryResponse:
     doc_repo = DocumentRepository(session)
     conversation = await doc_repo.get_conversation(conversationId)

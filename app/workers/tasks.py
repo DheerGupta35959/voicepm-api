@@ -68,10 +68,13 @@ def process_document(document_id: str, file_path: str) -> None:
             logger.warning("Document missing document_id=%s", document_id)
             return
 
-        session.execute(delete(DocumentChunk).where(DocumentChunk.document_id == doc_id))
+        session.execute(
+            delete(DocumentChunk).where(DocumentChunk.document_id == doc_id, DocumentChunk.tenant_id == document.tenant_id)
+        )
         for idx, (content, embedding) in enumerate(zip(chunks, embeddings, strict=True)):
             session.add(
                 DocumentChunk(
+                    tenant_id=document.tenant_id,
                     document_id=doc_id,
                     chunk_index=idx,
                     content=content,

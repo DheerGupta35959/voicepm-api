@@ -17,7 +17,12 @@ class EmbeddingRepository:
         document_id: uuid.UUID,
         chunks: list[tuple[int, str, list[float]]],
     ) -> None:
-        await self._session.execute(delete(DocumentChunk).where(DocumentChunk.document_id == document_id))
+        tenant_id = self._session.info.get("tenant_id")
+        if tenant_id is None:
+            raise RuntimeError("Missing tenant context for document chunk replacement.")
+        await self._session.execute(
+            delete(DocumentChunk).where(DocumentChunk.document_id == document_id, DocumentChunk.tenant_id == tenant_id)
+        )
         for chunk_index, content, embedding in chunks:
             self._session.add(
                 DocumentChunk(

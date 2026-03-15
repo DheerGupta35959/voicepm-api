@@ -7,7 +7,8 @@ from fastapi import APIRouter, Depends, File, HTTPException, UploadFile
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import Settings, get_settings
-from app.core.database import get_db_session
+from app.core.rbac import require_permission
+from app.core.tenancy import get_tenant_session
 from app.repositories.document_repo import DocumentRepository
 from app.schemas.upload import DocumentListItem, UploadResponse
 from app.workers.tasks import process_document
@@ -42,7 +43,8 @@ async def _save_upload_file(file: UploadFile, destination: Path, max_bytes: int)
 @router.post("/upload", response_model=UploadResponse)
 async def upload_document(
     file: UploadFile = File(...),
-    session: AsyncSession = Depends(get_db_session),
+    _perm=Depends(require_permission("documents", "write")),
+    session: AsyncSession = Depends(get_tenant_session),
     settings: Settings = Depends(get_settings),
 ) -> UploadResponse:
     ext = _safe_extension(file.filename)
@@ -65,7 +67,8 @@ async def upload_document(
 
 @router.get("/documents", response_model=list[DocumentListItem])
 async def list_documents(
-    session: AsyncSession = Depends(get_db_session),
+    _perm=Depends(require_permission("documents", "read")),
+    session: AsyncSession = Depends(get_tenant_session),
 ) -> list[DocumentListItem]:
     repo = DocumentRepository(session)
     docs = await repo.list_documents()
