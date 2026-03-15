@@ -2,6 +2,8 @@ from __future__ import annotations
 
 import json
 import logging
+import os
+import time
 import uuid
 from datetime import datetime
 from pathlib import Path
@@ -24,6 +26,9 @@ settings = get_settings()
 
 _redis_client: redis.Redis | None = None
 _LOCK_TTL_SECONDS = 300
+_WORKER_PING_TTL_SECONDS = 5.0
+_last_worker_ping_at: float = 0.0
+_last_worker_ping_ok: bool = False
 
 
 def _get_redis() -> redis.Redis:
@@ -69,6 +74,30 @@ celery_app.conf.update(
     worker_prefetch_multiplier=1,
     broker_transport_options={"visibility_timeout": 3600},
 )
+
+
+def celery_worker_available() -> bool:
+    global _last_worker_ping_at, _last_worker_ping_ok
+    if os.environ.get("PYTEST_CURRENT_TEST") is not None:
+        return True
+    if settings.environment != "development":
+        return True
+
+    now = time.monotonic()
+    if now - _last_worker_ping_at < _WORKER_PING_TTL_SECONDS:
+        return _last_worker_ping_ok
+
+    ok = False
+    try:
+        inspect = celery_app.control.inspect(timeout=0.5)
+        res = inspect.ping() or {}
+        ok = bool(res)
+    except Exception:
+        ok = False
+
+    _last_worker_ping_at = now
+    _last_worker_ping_ok = ok
+    return ok
 
 
 def _open_session() -> Session:

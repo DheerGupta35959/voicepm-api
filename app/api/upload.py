@@ -5,7 +5,7 @@ import json
 import uuid
 from pathlib import Path
 
-from fastapi import APIRouter, Depends, File, HTTPException, UploadFile, WebSocket, WebSocketDisconnect
+from fastapi import APIRouter, BackgroundTasks, Depends, File, HTTPException, UploadFile, WebSocket, WebSocketDisconnect
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 from starlette.websockets import WebSocketState
@@ -19,7 +19,7 @@ from app.core.tenancy import get_tenant_session
 from app.models.identity import User
 from app.repositories.document_repo import DocumentRepository
 from app.schemas.upload import DocumentListItem, UploadResponse
-from app.workers.tasks import process_document
+from app.workers.tasks import celery_worker_available, process_document
 
 
 router = APIRouter(prefix="/api", tags=["documents"])
@@ -51,6 +51,7 @@ async def _save_upload_file(file: UploadFile, destination: Path, max_bytes: int)
 @router.post("/upload", response_model=UploadResponse)
 async def upload_document(
     file: UploadFile = File(...),
+    background_tasks: BackgroundTasks = None,
     _perm=Depends(require_permission("documents", "write")),
     session: AsyncSession = Depends(get_tenant_session),
     settings: Settings = Depends(get_settings),
@@ -66,7 +67,20 @@ async def upload_document(
     file_path = settings.upload_dir / stored_name
     try:
         await _save_upload_file(file, file_path, settings.max_upload_size_bytes())
-        process_document.delay(str(document.id), str(file_path))
+        document = await repo.update_document_status(document.id, status="processing", progress=0, error_message=None) or document
+        if celery_worker_available():
+            process_document.delay(str(document.id), str(file_path))
+        else:
+            if settings.environment == "development":
+                background_tasks.add_task(process_document, str(document.id), str(file_path))
+            else:
+                await repo.update_document_status(
+                    document.id,
+                    status="failed",
+                    progress=document.progress,
+                    error_message="Background worker offline.",
+                )
+                raise HTTPException(status_code=503, detail="Background worker offline.")
     except HTTPException:
         await repo.update_document_status(document.id, status="failed", progress=document.progress, error_message="Upload failed.")
         raise

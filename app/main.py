@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from contextlib import asynccontextmanager
+import asyncio
 import logging
 import multiprocessing
 import os
@@ -36,7 +37,9 @@ async def requeue_incomplete_documents() -> None:
         if not documents:
             return
 
-        from app.workers.tasks import process_document
+        from app.workers.tasks import celery_worker_available, process_document
+
+        use_celery = celery_worker_available()
 
         for document in documents:
             if document.status == "completed":
@@ -51,10 +54,13 @@ async def requeue_incomplete_documents() -> None:
                 document.error_message = "Uploaded file missing on server; please re-upload."
                 continue
 
-            document.status = "pending"
+            document.status = "processing"
             document.progress = 0
             document.error_message = None
-            process_document.delay(str(document.id), str(file_path))
+            if use_celery:
+                process_document.delay(str(document.id), str(file_path))
+            else:
+                asyncio.create_task(asyncio.to_thread(process_document, str(document.id), str(file_path)))
 
         await session.commit()
 
