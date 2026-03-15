@@ -60,7 +60,11 @@ async def query_document(
         embedding_repo=embedding_repo,
         llm_service=llm_service,
     )
-    result = await rag_service.answer_question(document_id=request.documentId, question=request.message)
+    result = await rag_service.answer_question(
+        document_id=request.documentId,
+        question=request.message,
+        document_filename=document.filename,
+    )
 
     await doc_repo.add_message(conversation.id, role="assistant", content=result.answer)
 

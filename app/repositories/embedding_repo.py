@@ -12,6 +12,12 @@ class EmbeddingRepository:
     def __init__(self, session: AsyncSession) -> None:
         self._session = session
 
+    async def has_chunks(self, document_id: uuid.UUID) -> bool:
+        result = await self._session.execute(
+            select(DocumentChunk.id).where(DocumentChunk.document_id == document_id).limit(1)
+        )
+        return result.scalar_one_or_none() is not None
+
     async def replace_document_chunks(
         self,
         document_id: uuid.UUID,

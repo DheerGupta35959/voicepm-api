@@ -21,7 +21,16 @@ class RagService:
         self._embedding_repo = embedding_repo
         self._llm_service = llm_service
 
-    async def answer_question(self, document_id: uuid.UUID, question: str) -> LlmRagResult:
+    async def answer_question(self, document_id: uuid.UUID, question: str, document_filename: str | None = None) -> LlmRagResult:
+        has_chunks = await self._embedding_repo.has_chunks(document_id)
+        if not has_chunks:
+            return LlmRagResult(
+                answer=(
+                    "I don't have any processed documentation for this document yet. "
+                    "If you just uploaded it, wait for processing to finish and try again."
+                ),
+                structuredOutput=None,
+            )
         query_embedding = await self._embedding_service.embed_query(question)
         chunks = await self._embedding_repo.vector_search(
             document_id=document_id,
@@ -29,13 +38,16 @@ class RagService:
             top_k=self._settings.rag_top_k,
         )
         context = "\n\n---\n\n".join(chunk.content for chunk in chunks)
-        prompt = self._build_prompt(context=context, question=question)
+        prompt = self._build_prompt(context=context, question=question, document_filename=document_filename)
         return await self._llm_service.generate(prompt)
 
-    def _build_prompt(self, context: str, question: str) -> str:
+    def _build_prompt(self, context: str, question: str, document_filename: str | None) -> str:
+        doc_line = f"Document filename: {document_filename}" if document_filename else "Document filename: (unknown)"
         return (
             "You are an AI product assistant.\n\n"
-            "Use the following context from the product documentation to answer the question.\n\n"
+            "Use ONLY the following context from the product documentation to answer the question.\n"
+            "If the context does not contain the answer, say so explicitly. Do not invent names, features, or placeholders.\n\n"
+            f"{doc_line}\n\n"
             f"Context:\n{context}\n\n"
             f"Question:\n{question}\n\n"
             "If appropriate, generate structured outputs like:\n"

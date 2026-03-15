@@ -60,6 +60,36 @@ async def test_query_endpoint_returns_answer_and_persists_messages(client, db_se
 
 
 @pytest.mark.asyncio
+async def test_query_endpoint_returns_processing_message_when_no_chunks(client, db_session, monkeypatch):
+    from app.models.document import Document
+    from app.services.embedding_service import EmbeddingService
+    from app.services.llm_service import LlmService
+
+    async def fail_embed_query(self: EmbeddingService, text: str) -> list[float]:
+        raise AssertionError("embed_query should not be called when the document has no chunks")
+
+    async def fail_generate(self: LlmService, prompt: str):
+        raise AssertionError("generate should not be called when the document has no chunks")
+
+    monkeypatch.setattr(EmbeddingService, "embed_query", fail_embed_query)
+    monkeypatch.setattr(LlmService, "generate", fail_generate)
+
+    doc = Document(filename="prd.txt")
+    db_session.add(doc)
+    await db_session.commit()
+    await db_session.refresh(doc)
+
+    resp = await client.post(
+        "/api/query",
+        json={"documentId": str(doc.id), "message": "What is this doc about?", "conversationId": None},
+    )
+    assert resp.status_code == 200, resp.text
+    body = resp.json()
+    assert "processed documentation" in body["answer"]
+    assert body["structuredOutput"] is None
+
+
+@pytest.mark.asyncio
 async def test_conversation_history_endpoint_returns_messages(client, db_session, monkeypatch):
     from app.models.document import Document, DocumentChunk
     from app.services.embedding_service import EmbeddingService

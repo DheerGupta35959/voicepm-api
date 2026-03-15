@@ -102,7 +102,11 @@ async def voice_query(
         embedding_repo=embedding_repo,
         llm_service=llm_service,
     )
-    result = await rag_service.answer_question(document_id=documentId, question=transcription)
+    result = await rag_service.answer_question(
+        document_id=documentId,
+        question=transcription,
+        document_filename=document.filename,
+    )
     return VoiceQueryResponse(transcription=transcription, answer=result.answer)
 
 
