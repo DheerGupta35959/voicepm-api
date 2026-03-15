@@ -38,7 +38,8 @@ class RagService:
             top_k=self._settings.rag_top_k,
         )
         context = "\n\n---\n\n".join(chunk.content for chunk in chunks)
-        prompt = self._build_prompt(context=context, question=question, document_filename=document_filename)
+        prompt = self._build_prompt(
+            context=context, question=question, document_filename=document_filename)
         return await self._llm_service.generate(prompt)
 
     def _build_prompt(self, context: str, question: str, document_filename: str | None) -> str:
@@ -50,17 +51,10 @@ class RagService:
             f"{doc_line}\n\n"
             f"Context:\n{context}\n\n"
             f"Question:\n{question}\n\n"
-            "If appropriate, generate structured outputs like:\n"
-            "- user stories\n"
-            "- engineering tasks\n"
-            "- risks\n\n"
-            "Return a single JSON object with this shape:\n"
+            "Return a JSON object with this shape:\n"
             "{\n"
             '  "answer": "string",\n'
-            '  "structuredOutput": {\n'
-            '    "type": "tasks|user_stories|risks",\n'
-            '    "items": []\n'
-            "  } | null\n"
+            '  "structuredOutput": null\n'
             "}\n"
             "Answer clearly."
         )

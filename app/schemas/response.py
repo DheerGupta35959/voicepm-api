@@ -36,7 +36,8 @@ class RisksOutput(BaseModel):
     items: list[RiskItem]
 
 
-StructuredOutput = Annotated[Union[TasksOutput, UserStoriesOutput, RisksOutput], Field(discriminator="type")]
+StructuredOutput = Annotated[Union[TasksOutput,
+                                   UserStoriesOutput, RisksOutput], Field(discriminator="type")]
 
 
 class QueryResponse(BaseModel):
@@ -57,6 +58,7 @@ class ConversationHistoryResponse(BaseModel):
 class ConversationSummary(BaseModel):
     id: uuid.UUID
     documentId: uuid.UUID
+    documentName: str
     createdAt: str
 
 

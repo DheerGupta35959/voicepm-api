@@ -11,8 +11,9 @@ from pathlib import Path
 if __name__ == '__main__':
     multiprocessing.freeze_support()
 
-from fastapi import FastAPI
+from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse
 from sqlalchemy import select
 
 from app.api.auth import router as auth_router
@@ -143,6 +144,19 @@ def create_app() -> FastAPI:
         allow_headers=["*"],
         expose_headers=["*"],
     )
+
+    # Add exception handler to ensure CORS headers are present even on errors
+    @app.exception_handler(Exception)
+    async def global_exception_handler(request: Request, exc: Exception):
+        logger = logging.getLogger(__name__)
+        logger.exception(f"Unhandled exception: {exc}")
+
+        # Return error with CORS headers (middleware will add them)
+        return JSONResponse(
+            status_code=500,
+            content={"detail": f"Internal server error: {str(exc)}"},
+        )
+
     register_observability(app)
     app.include_router(auth_router)
     app.include_router(health_router)

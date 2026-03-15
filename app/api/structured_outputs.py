@@ -27,7 +27,8 @@ from app.schemas.structured_output import (
 from app.services.llm_service import LlmService
 from app.services.regenerate_service import RegenerateStructuredOutputService
 
-router = APIRouter(prefix="/api/structured-outputs", tags=["structured-outputs"])
+router = APIRouter(prefix="/api/structured-outputs",
+                   tags=["structured-outputs"])
 
 
 def get_structured_output_repo(session: AsyncSession = Depends(get_tenant_session)) -> StructuredOutputRepository:
@@ -65,10 +66,12 @@ async def get_structured_outputs(
     user_stories = await repo.get_user_stories(document_id)
     jira_tasks = await repo.get_jira_tasks(document_id)
     risks = await repo.get_risks(document_id)
-    
+
     return StructuredOutputsResponse(
-        user_stories=[UserStoryResponse.model_validate(story) for story in user_stories],
-        jira_tasks=[JiraTaskResponse.model_validate(task) for task in jira_tasks],
+        user_stories=[UserStoryResponse.model_validate(
+            story) for story in user_stories],
+        jira_tasks=[JiraTaskResponse.model_validate(
+            task) for task in jira_tasks],
         risks=[RiskResponse.model_validate(risk) for risk in risks],
     )
 
@@ -243,24 +246,32 @@ async def regenerate_user_stories(
     session: AsyncSession = Depends(get_tenant_session),
 ) -> RegenerateResponse:
     """Regenerate user stories from document content using AI."""
-    doc_repo = DocumentRepository(session)
-    output_repo = StructuredOutputRepository(session)
-    llm_service = LlmService(_settings=get_settings())
-    
-    regenerate_service = RegenerateStructuredOutputService(
-        settings=get_settings(),
-        llm_service=llm_service,
-        doc_repo=doc_repo,
-        output_repo=output_repo,
-    )
-    
-    count = await regenerate_service.regenerate_user_stories(document_id)
-    
-    return RegenerateResponse(
-        message=f"Successfully regenerated {count} user stories",
-        count=count,
-        type="user_stories",
-    )
+    try:
+        doc_repo = DocumentRepository(session)
+        output_repo = StructuredOutputRepository(session)
+        llm_service = LlmService(settings=get_settings())
+
+        regenerate_service = RegenerateStructuredOutputService(
+            settings=get_settings(),
+            llm_service=llm_service,
+            doc_repo=doc_repo,
+            output_repo=output_repo,
+        )
+
+        count = await regenerate_service.regenerate_user_stories(document_id)
+
+        return RegenerateResponse(
+            message=f"Successfully regenerated {count} user stories",
+            count=count,
+            type="user_stories",
+        )
+    except Exception as e:
+        import logging
+        logger = logging.getLogger(__name__)
+        logger.exception(
+            f"Failed to regenerate user stories for document {document_id}: {e}")
+        raise HTTPException(
+            status_code=500, detail=f"Failed to regenerate: {str(e)}")
 
 
 @router.post("/documents/{document_id}/regenerate/jira-tasks", response_model=RegenerateResponse)
@@ -271,24 +282,32 @@ async def regenerate_jira_tasks(
     session: AsyncSession = Depends(get_tenant_session),
 ) -> RegenerateResponse:
     """Regenerate Jira tasks from document content using AI."""
-    doc_repo = DocumentRepository(session)
-    output_repo = StructuredOutputRepository(session)
-    llm_service = LlmService(_settings=get_settings())
-    
-    regenerate_service = RegenerateStructuredOutputService(
-        settings=get_settings(),
-        llm_service=llm_service,
-        doc_repo=doc_repo,
-        output_repo=output_repo,
-    )
-    
-    count = await regenerate_service.regenerate_jira_tasks(document_id)
-    
-    return RegenerateResponse(
-        message=f"Successfully regenerated {count} Jira tasks",
-        count=count,
-        type="jira_tasks",
-    )
+    try:
+        doc_repo = DocumentRepository(session)
+        output_repo = StructuredOutputRepository(session)
+        llm_service = LlmService(settings=get_settings())
+
+        regenerate_service = RegenerateStructuredOutputService(
+            settings=get_settings(),
+            llm_service=llm_service,
+            doc_repo=doc_repo,
+            output_repo=output_repo,
+        )
+
+        count = await regenerate_service.regenerate_jira_tasks(document_id)
+
+        return RegenerateResponse(
+            message=f"Successfully regenerated {count} Jira tasks",
+            count=count,
+            type="jira_tasks",
+        )
+    except Exception as e:
+        import logging
+        logger = logging.getLogger(__name__)
+        logger.exception(
+            f"Failed to regenerate Jira tasks for document {document_id}: {e}")
+        raise HTTPException(
+            status_code=500, detail=f"Failed to regenerate: {str(e)}")
 
 
 @router.post("/documents/{document_id}/regenerate/risks", response_model=RegenerateResponse)
@@ -299,21 +318,29 @@ async def regenerate_risks(
     session: AsyncSession = Depends(get_tenant_session),
 ) -> RegenerateResponse:
     """Regenerate risks from document content using AI."""
-    doc_repo = DocumentRepository(session)
-    output_repo = StructuredOutputRepository(session)
-    llm_service = LlmService(_settings=get_settings())
-    
-    regenerate_service = RegenerateStructuredOutputService(
-        settings=get_settings(),
-        llm_service=llm_service,
-        doc_repo=doc_repo,
-        output_repo=output_repo,
-    )
-    
-    count = await regenerate_service.regenerate_risks(document_id)
-    
-    return RegenerateResponse(
-        message=f"Successfully regenerated {count} risks",
-        count=count,
-        type="risks",
-    )
+    try:
+        doc_repo = DocumentRepository(session)
+        output_repo = StructuredOutputRepository(session)
+        llm_service = LlmService(settings=get_settings())
+
+        regenerate_service = RegenerateStructuredOutputService(
+            settings=get_settings(),
+            llm_service=llm_service,
+            doc_repo=doc_repo,
+            output_repo=output_repo,
+        )
+
+        count = await regenerate_service.regenerate_risks(document_id)
+
+        return RegenerateResponse(
+            message=f"Successfully regenerated {count} risks",
+            count=count,
+            type="risks",
+        )
+    except Exception as e:
+        import logging
+        logger = logging.getLogger(__name__)
+        logger.exception(
+            f"Failed to regenerate risks for document {document_id}: {e}")
+        raise HTTPException(
+            status_code=500, detail=f"Failed to regenerate: {str(e)}")
