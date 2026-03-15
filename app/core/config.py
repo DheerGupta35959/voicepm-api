@@ -63,6 +63,13 @@ class Settings(BaseSettings):
     chunk_overlap_tokens: int = Field(100, ge=0, le=1000)
     rag_top_k: int = Field(5, ge=1, le=20)
 
+    generate_structured_outputs_on_process: bool = Field(
+        True,
+        description="Generate user stories, Jira tasks, and risks automatically after document processing.",
+    )
+    structured_outputs_max_input_chars: int = Field(40000, ge=2000, le=200000)
+    structured_outputs_max_items: int = Field(15, ge=1, le=100)
+
     request_timeout_seconds: float = Field(30.0, ge=1.0, le=300.0)
 
     @model_validator(mode="after")

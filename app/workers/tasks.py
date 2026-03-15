@@ -7,6 +7,7 @@ import time
 import uuid
 from datetime import datetime
 from pathlib import Path
+from typing import Any
 
 from celery import Celery
 from openai import OpenAI
@@ -16,7 +17,7 @@ from sqlalchemy.orm import Session, sessionmaker
 
 from app.core.config import get_settings
 from app.core.database import get_sync_engine
-from app.models.document import Document, DocumentChunk
+from app.models.document import Document, DocumentChunk, JiraTask, Risk, UserStory
 from app.services.document_processor import DocumentProcessor
 
 
@@ -103,6 +104,94 @@ def celery_worker_available() -> bool:
 def _open_session() -> Session:
     engine = get_sync_engine()
     return sessionmaker(engine, expire_on_commit=False)()
+
+
+def _safe_json_loads(content: str) -> dict[str, Any]:
+    try:
+        parsed = json.loads(content)
+        if isinstance(parsed, dict):
+            return parsed
+        return {"value": parsed}
+    except Exception:
+        start = content.find("{")
+        end = content.rfind("}")
+        if start != -1 and end != -1 and end > start:
+            try:
+                parsed = json.loads(content[start : end + 1])
+                if isinstance(parsed, dict):
+                    return parsed
+            except Exception:
+                pass
+        return {}
+
+
+def _coerce_str_list(value: Any) -> list[str]:
+    if value is None:
+        return []
+    if isinstance(value, list):
+        return [str(x).strip() for x in value if str(x).strip()]
+    if isinstance(value, str):
+        v = value.strip()
+        return [v] if v else []
+    return [str(value).strip()] if str(value).strip() else []
+
+
+def _coerce_priority(value: Any, default: str = "Medium") -> str:
+    if value is None:
+        return default
+    raw = str(value).strip()
+    if not raw:
+        return default
+    norm = raw.lower()
+    if norm in {"high", "h"}:
+        return "High"
+    if norm in {"medium", "med", "m"}:
+        return "Medium"
+    if norm in {"low", "l"}:
+        return "Low"
+    if raw in {"HIGH", "MEDIUM", "LOW"}:
+        return raw.capitalize()
+    return default
+
+
+def _build_structured_outputs_prompt(document_text: str, document_filename: str) -> str:
+    return (
+        "You are an AI product assistant.\n\n"
+        "Given the following product document, generate structured outputs.\n\n"
+        "Return a single JSON object with this exact shape:\n"
+        "{\n"
+        '  "user_stories": [\n'
+        "    {\n"
+        '      "role": "string",\n'
+        '      "feature": "string",\n'
+        '      "benefit": "string",\n'
+        '      "acceptance_criteria": ["string"],\n'
+        '      "priority": "High|Medium|Low"\n'
+        "    }\n"
+        "  ],\n"
+        '  "jira_tasks": [\n'
+        "    {\n"
+        '      "title": "string",\n'
+        '      "description": "string",\n'
+        '      "acceptance_criteria": ["string"],\n'
+        '      "estimated_effort": "string|null"\n'
+        "    }\n"
+        "  ],\n"
+        '  "risks": [\n'
+        "    {\n"
+        '      "description": "string",\n'
+        '      "severity": "High|Medium|Low",\n'
+        '      "category": "string",\n'
+        '      "mitigation": "string"\n'
+        "    }\n"
+        "  ]\n"
+        "}\n\n"
+        f"Constraints:\n- Up to {settings.structured_outputs_max_items} items per list.\n"
+        "- No markdown.\n"
+        "- Use empty lists when nothing is present.\n\n"
+        f"Document filename: {document_filename}\n\n"
+        f"Document:\n{document_text}\n"
+    )
 
 
 @celery_app.task(name="voicepm.process_document")
@@ -229,6 +318,117 @@ def process_document(document_id: str, file_path: str) -> None:
                 )
             )
         session.commit()
+
+        if settings.generate_structured_outputs_on_process:
+            existing_story = session.execute(
+                select(UserStory.id).where(UserStory.document_id == doc_id, UserStory.tenant_id == document.tenant_id).limit(1)
+            ).scalar_one_or_none()
+            existing_task = session.execute(
+                select(JiraTask.id).where(JiraTask.document_id == doc_id, JiraTask.tenant_id == document.tenant_id).limit(1)
+            ).scalar_one_or_none()
+            existing_risk = session.execute(
+                select(Risk.id).where(Risk.document_id == doc_id, Risk.tenant_id == document.tenant_id).limit(1)
+            ).scalar_one_or_none()
+
+            if existing_story is None and existing_task is None and existing_risk is None:
+                try:
+                    snippet = (text or "")[: settings.structured_outputs_max_input_chars]
+                    prompt = _build_structured_outputs_prompt(snippet, document.filename)
+                    completion = client.chat.completions.create(
+                        model=settings.openai_chat_model,
+                        response_format={"type": "json_object"},
+                        messages=[
+                            {"role": "system", "content": "You are an AI product assistant."},
+                            {"role": "user", "content": prompt},
+                        ],
+                    )
+                    content = completion.choices[0].message.content or "{}"
+                    payload = _safe_json_loads(content)
+
+                    user_stories = payload.get("user_stories") if isinstance(payload, dict) else None
+                    jira_tasks = payload.get("jira_tasks") if isinstance(payload, dict) else None
+                    risks = payload.get("risks") if isinstance(payload, dict) else None
+
+                    created = {"user_stories": 0, "jira_tasks": 0, "risks": 0}
+
+                    if isinstance(user_stories, list):
+                        for raw in user_stories[: settings.structured_outputs_max_items]:
+                            if not isinstance(raw, dict):
+                                continue
+                            role = str(raw.get("role") or "").strip()
+                            feature = str(raw.get("feature") or "").strip()
+                            benefit = str(raw.get("benefit") or "").strip()
+                            if not role or not feature or not benefit:
+                                continue
+                            session.add(
+                                UserStory(
+                                    tenant_id=document.tenant_id,
+                                    document_id=doc_id,
+                                    role=role,
+                                    feature=feature,
+                                    benefit=benefit,
+                                    acceptance_criteria=_coerce_str_list(raw.get("acceptance_criteria")),
+                                    priority=_coerce_priority(raw.get("priority")),
+                                )
+                            )
+                            created["user_stories"] += 1
+
+                    if isinstance(jira_tasks, list):
+                        for raw in jira_tasks[: settings.structured_outputs_max_items]:
+                            if not isinstance(raw, dict):
+                                continue
+                            title = str(raw.get("title") or "").strip()
+                            description = str(raw.get("description") or "").strip()
+                            if not title or not description:
+                                continue
+                            estimated_effort = raw.get("estimated_effort")
+                            estimated_effort_str = str(estimated_effort).strip() if estimated_effort is not None else None
+                            session.add(
+                                JiraTask(
+                                    tenant_id=document.tenant_id,
+                                    document_id=doc_id,
+                                    title=title,
+                                    description=description,
+                                    acceptance_criteria=_coerce_str_list(raw.get("acceptance_criteria")),
+                                    estimated_effort=estimated_effort_str or None,
+                                )
+                            )
+                            created["jira_tasks"] += 1
+
+                    if isinstance(risks, list):
+                        for raw in risks[: settings.structured_outputs_max_items]:
+                            if not isinstance(raw, dict):
+                                continue
+                            description = str(raw.get("description") or "").strip()
+                            mitigation = str(raw.get("mitigation") or "").strip()
+                            category = str(raw.get("category") or "").strip() or "General"
+                            if not description or not mitigation:
+                                continue
+                            session.add(
+                                Risk(
+                                    tenant_id=document.tenant_id,
+                                    document_id=doc_id,
+                                    description=description,
+                                    severity=_coerce_priority(raw.get("severity")),
+                                    category=category,
+                                    mitigation=mitigation,
+                                )
+                            )
+                            created["risks"] += 1
+
+                    if sum(created.values()) > 0:
+                        session.commit()
+                        logger.info(
+                            "Generated structured outputs document_id=%s user_stories=%s jira_tasks=%s risks=%s",
+                            document_id,
+                            created["user_stories"],
+                            created["jira_tasks"],
+                            created["risks"],
+                        )
+                except Exception:
+                    session.rollback()
+                    logger.exception("Structured output generation failed document_id=%s", document_id)
+
         document.status = "completed"
         document.progress = 100
         document.error_message = None

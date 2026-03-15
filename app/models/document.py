@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 import uuid
 from datetime import datetime, timezone
 from enum import Enum as PyEnum
@@ -8,16 +9,53 @@ from pgvector.sqlalchemy import Vector
 from sqlalchemy import DateTime, Enum, ForeignKey, Integer, String, Text
 from sqlalchemy.dialects.postgresql import UUID
 from sqlalchemy.orm import Mapped, mapped_column, relationship
+from sqlalchemy.types import TypeDecorator
 
 from app.core.database import Base, TenantScopedMixin
+
+
+class JSONTextList(TypeDecorator):
+    impl = Text
+    cache_ok = True
+
+    def process_bind_param(self, value, dialect):  # type: ignore[override]
+        if value is None:
+            return None
+        if isinstance(value, list):
+            return json.dumps(value, ensure_ascii=False)
+        if isinstance(value, str):
+            return value
+        return json.dumps([str(value)], ensure_ascii=False)
+
+    def process_result_value(self, value, dialect):  # type: ignore[override]
+        if value is None:
+            return []
+        if isinstance(value, list):
+            return value
+        if not isinstance(value, str):
+            return []
+        raw = value.strip()
+        if not raw:
+            return []
+        try:
+            parsed = json.loads(raw)
+        except Exception:
+            return [raw]
+        if isinstance(parsed, list):
+            return [str(x) for x in parsed if str(x).strip()]
+        if isinstance(parsed, str):
+            return [parsed]
+        return [str(parsed)]
 
 
 class Document(Base, TenantScopedMixin):
     __tablename__ = "documents"
 
-    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
     filename: Mapped[str] = mapped_column(Text, nullable=False)
-    status: Mapped[str] = mapped_column(String(20), nullable=False, default="pending", index=True)
+    status: Mapped[str] = mapped_column(
+        String(20), nullable=False, default="pending", index=True)
     progress: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
     error_message: Mapped[str | None] = mapped_column(Text, nullable=True)
     created_at: Mapped[datetime] = mapped_column(
@@ -57,10 +95,13 @@ class Document(Base, TenantScopedMixin):
 class DocumentChunk(Base, TenantScopedMixin):
     __tablename__ = "document_chunks"
 
-    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
-    document_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), ForeignKey("documents.id"), nullable=False, index=True)
+    id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    document_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("documents.id"), nullable=False, index=True)
     content: Mapped[str] = mapped_column(Text, nullable=False)
-    embedding: Mapped[list[float]] = mapped_column(Vector(1536), nullable=False)
+    embedding: Mapped[list[float]] = mapped_column(
+        Vector(1536), nullable=False)
     chunk_index: Mapped[int] = mapped_column(Integer, nullable=False)
 
     document: Mapped[Document] = relationship(back_populates="chunks")
@@ -82,13 +123,17 @@ class SeverityEnum(str, PyEnum):
 class UserStory(Base, TenantScopedMixin):
     __tablename__ = "user_stories"
 
-    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
-    document_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), ForeignKey("documents.id"), nullable=False, index=True)
+    id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    document_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("documents.id"), nullable=False, index=True)
     role: Mapped[str] = mapped_column(Text, nullable=False)
     feature: Mapped[str] = mapped_column(Text, nullable=False)
     benefit: Mapped[str] = mapped_column(Text, nullable=False)
-    acceptance_criteria: Mapped[list[str]] = mapped_column(Text, nullable=True, default=list)
-    priority: Mapped[str] = mapped_column(Enum(PriorityEnum), nullable=False, default=PriorityEnum.MEDIUM)
+    acceptance_criteria: Mapped[list[str]] = mapped_column(
+        JSONTextList(), nullable=True, default=list)
+    priority: Mapped[PriorityEnum] = mapped_column(Enum(
+        PriorityEnum, name="priorityenum"), nullable=False, default=PriorityEnum.MEDIUM)
     is_edited: Mapped[bool] = mapped_column(Integer, nullable=False, default=0)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True),
@@ -108,11 +153,14 @@ class UserStory(Base, TenantScopedMixin):
 class JiraTask(Base, TenantScopedMixin):
     __tablename__ = "jira_tasks"
 
-    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
-    document_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), ForeignKey("documents.id"), nullable=False, index=True)
+    id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    document_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("documents.id"), nullable=False, index=True)
     title: Mapped[str] = mapped_column(Text, nullable=False)
     description: Mapped[str] = mapped_column(Text, nullable=False)
-    acceptance_criteria: Mapped[list[str]] = mapped_column(Text, nullable=True, default=list)
+    acceptance_criteria: Mapped[list[str]] = mapped_column(
+        JSONTextList(), nullable=True, default=list)
     estimated_effort: Mapped[str | None] = mapped_column(Text, nullable=True)
     is_edited: Mapped[bool] = mapped_column(Integer, nullable=False, default=0)
     created_at: Mapped[datetime] = mapped_column(
@@ -133,11 +181,15 @@ class JiraTask(Base, TenantScopedMixin):
 class Risk(Base, TenantScopedMixin):
     __tablename__ = "risks"
 
-    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
-    document_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), ForeignKey("documents.id"), nullable=False, index=True)
+    id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    document_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("documents.id"), nullable=False, index=True)
     description: Mapped[str] = mapped_column(Text, nullable=False)
-    severity: Mapped[str] = mapped_column(Enum(SeverityEnum), nullable=False, default=SeverityEnum.MEDIUM)
-    category: Mapped[str] = mapped_column(Text, nullable=False, default="General")
+    severity: Mapped[SeverityEnum] = mapped_column(Enum(
+        SeverityEnum, name="severityenum"), nullable=False, default=SeverityEnum.MEDIUM)
+    category: Mapped[str] = mapped_column(
+        Text, nullable=False, default="General")
     mitigation: Mapped[str] = mapped_column(Text, nullable=False)
     is_edited: Mapped[bool] = mapped_column(Integer, nullable=False, default=0)
     created_at: Mapped[datetime] = mapped_column(

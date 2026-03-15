@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import logging
 import uuid
 
 from fastapi import APIRouter, Depends, HTTPException
@@ -10,6 +11,7 @@ from app.core.rbac import require_permission
 from app.core.tenancy import get_tenant_session
 from app.repositories.document_repo import DocumentRepository
 from app.repositories.embedding_repo import EmbeddingRepository
+from app.repositories.structured_output_repo import StructuredOutputRepository
 from app.schemas.query import QueryRequest
 from app.schemas.response import (
     ConversationHistoryResponse,
@@ -49,18 +51,33 @@ async def query_document(
         raise HTTPException(status_code=404, detail="Document not found.")
     if document.status != "completed":
         message = "Document is not ready for chat yet."
+        error_detail = {
+            "message": message,
+            "status": document.status,
+            "progress": document.progress,
+            "errorMessage": document.error_message,
+        }
+
         if document.status in {"pending", "processing"}:
-            message = "Document is still processing. Please wait until it reaches 100%."
+            progress_pct = int(document.progress or 0)
+            if progress_pct == 0:
+                message = "Document is being uploaded. Please wait a moment..."
+            elif progress_pct < 100:
+                message = f"Document is still processing ({progress_pct}%). This usually takes 2-5 minutes. Please wait..."
+            else:
+                message = "Document processing is almost complete. Finalizing..."
+            error_detail["message"] = message
+            error_detail["suggestion"] = "Please wait for processing to complete before starting a conversation."
+
         if document.status == "failed":
-            message = "Document processing failed. Please re-upload the document."
+            error_msg = document.error_message or "Unknown error occurred during processing."
+            message = f"Document processing failed: {error_msg}"
+            error_detail["message"] = message
+            error_detail["suggestion"] = "Try re-uploading the document or contact support if the issue persists."
+
         raise HTTPException(
             status_code=409,
-            detail={
-                "message": message,
-                "status": document.status,
-                "progress": document.progress,
-                "errorMessage": document.error_message,
-            },
+            detail=error_detail,
         )
 
     if request.conversationId is None:
@@ -68,9 +85,11 @@ async def query_document(
     else:
         conversation = await doc_repo.get_conversation(request.conversationId)
         if conversation is None:
-            raise HTTPException(status_code=404, detail="Conversation not found.")
+            raise HTTPException(
+                status_code=404, detail="Conversation not found.")
         if conversation.document_id != request.documentId:
-            raise HTTPException(status_code=400, detail="Conversation does not belong to document.")
+            raise HTTPException(
+                status_code=400, detail="Conversation does not belong to document.")
 
     await doc_repo.add_message(conversation.id, role="user", content=request.message)
 
@@ -88,6 +107,16 @@ async def query_document(
     )
 
     await doc_repo.add_message(conversation.id, role="assistant", content=result.answer)
+
+    if result.structuredOutput is not None:
+        try:
+            structured_repo = StructuredOutputRepository(session)
+            await structured_repo.create_from_query_structured_output(document.id, result.structuredOutput)
+        except Exception:
+            logging.getLogger("voicepm.structured_outputs").exception(
+                "Failed to persist structured outputs document_id=%s", str(
+                    document.id)
+            )
 
     return QueryResponse(
         conversationId=conversation.id,
@@ -125,8 +154,8 @@ async def list_conversations(
     conversations = await doc_repo.list_conversations(document_id=documentId, limit=limit)
     return ConversationsListResponse(
         conversations=[
-            ConversationSummary(id=c.id, documentId=c.document_id, createdAt=c.created_at.isoformat())
+            ConversationSummary(id=c.id, documentId=c.document_id,
+                                createdAt=c.created_at.isoformat())
             for c in conversations
         ]
     )
-

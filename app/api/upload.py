@@ -42,7 +42,8 @@ async def _save_upload_file(file: UploadFile, destination: Path, max_bytes: int)
                     break
                 size += len(chunk)
                 if size > max_bytes:
-                    raise HTTPException(status_code=413, detail="File too large (max 20MB).")
+                    raise HTTPException(
+                        status_code=413, detail="File too large (max 20MB).")
                 out.write(chunk)
     finally:
         await file.close()
@@ -51,14 +52,14 @@ async def _save_upload_file(file: UploadFile, destination: Path, max_bytes: int)
 @router.post("/upload", response_model=UploadResponse)
 async def upload_document(
     file: UploadFile = File(...),
-    background_tasks: BackgroundTasks = None,
     _perm=Depends(require_permission("documents", "write")),
     session: AsyncSession = Depends(get_tenant_session),
     settings: Settings = Depends(get_settings),
 ) -> UploadResponse:
     ext = _safe_extension(file.filename)
     if ext not in settings.allowed_extensions:
-        raise HTTPException(status_code=400, detail="Unsupported file type. Allowed: PDF, TXT, MD.")
+        raise HTTPException(
+            status_code=400, detail="Unsupported file type. Allowed: PDF, TXT, MD.")
 
     repo = DocumentRepository(session)
     document = await repo.create_document(filename=file.filename or "uploaded")
@@ -71,16 +72,8 @@ async def upload_document(
         if celery_worker_available():
             process_document.delay(str(document.id), str(file_path))
         else:
-            if settings.environment == "development":
-                background_tasks.add_task(process_document, str(document.id), str(file_path))
-            else:
-                await repo.update_document_status(
-                    document.id,
-                    status="failed",
-                    progress=document.progress,
-                    error_message="Background worker offline.",
-                )
-                raise HTTPException(status_code=503, detail="Background worker offline.")
+            asyncio.create_task(_process_document_background(
+                str(document.id), str(file_path)))
     except HTTPException:
         await repo.update_document_status(document.id, status="failed", progress=document.progress, error_message="Upload failed.")
         raise
@@ -91,9 +84,55 @@ async def upload_document(
             progress=document.progress,
             error_message="Background queue unavailable.",
         )
-        raise HTTPException(status_code=503, detail="Background queue unavailable.")
+        raise HTTPException(
+            status_code=503, detail="Background queue unavailable.")
 
     return UploadResponse(documentId=document.id, status=document.status, progress=document.progress)
+
+
+async def _process_document_background(document_id: str, file_path: str) -> None:
+    """Process document in background with timeout and error handling."""
+    import logging
+    from sqlalchemy import select
+    from app.core.database import get_async_sessionmaker
+    from app.models.document import Document
+
+    logger = logging.getLogger("voicepm.upload")
+    sessionmaker_ = get_async_sessionmaker()
+
+    try:
+        # Add timeout to prevent hanging indefinitely
+        async with asyncio.timeout(1800):  # 30 minutes timeout
+            async with sessionmaker_() as session:
+                try:
+                    # Run the synchronous process_document function in a thread pool
+                    await asyncio.get_event_loop().run_in_executor(
+                        None, process_document, document_id, file_path
+                    )
+                except Exception as e:
+                    logger.exception(
+                        f"Document processing failed document_id={document_id}: {e}")
+                    # Mark document as failed if processing throws an exception
+                    async with sessionmaker_() as error_session:
+                        repo = DocumentRepository(error_session)
+                        await repo.update_document_status(
+                            document_id,
+                            status="failed",
+                            error_message=f"Processing error: {str(e)}"
+                        )
+    except asyncio.TimeoutError:
+        logger.error(
+            f"Document processing timed out document_id={document_id}")
+        async with sessionmaker_() as timeout_session:
+            repo = DocumentRepository(timeout_session)
+            await repo.update_document_status(
+                document_id,
+                status="failed",
+                error_message="Processing timed out after 30 minutes. Please try again with a smaller document."
+            )
+    except Exception as e:
+        logger.exception(
+            f"Background task failed document_id={document_id}: {e}")
 
 
 @router.get("/documents", response_model=list[DocumentListItem])
@@ -104,6 +143,51 @@ async def list_documents(
     repo = DocumentRepository(session)
     docs = await repo.list_documents()
     return [DocumentListItem.model_validate(d, from_attributes=True) for d in docs]
+
+
+@router.post("/documents/{documentId}/retry")
+async def retry_failed_document(
+    documentId: uuid.UUID,
+    _perm=Depends(require_permission("documents", "write")),
+    session: AsyncSession = Depends(get_tenant_session),
+    settings: Settings = Depends(get_settings),
+) -> dict:
+    """Retry processing a failed document."""
+    repo = DocumentRepository(session)
+    document = await repo.get_document(documentId)
+
+    if not document:
+        raise HTTPException(status_code=404, detail="Document not found.")
+
+    if document.status != "failed":
+        raise HTTPException(
+            status_code=400,
+            detail=f"Cannot retry document with status '{document.status}'. Only failed documents can be retried."
+        )
+
+    stored_name = f"{document.id}_{Path(document.filename).name}"
+    file_path = settings.upload_dir / stored_name
+
+    if not file_path.exists():
+        raise HTTPException(
+            status_code=404, detail="Uploaded file not found on server. Please re-upload.")
+
+    # Reset document status
+    await repo.update_document_status(
+        documentId,
+        status="processing",
+        progress=0,
+        error_message=None
+    )
+
+    # Start processing
+    if celery_worker_available():
+        process_document.delay(str(documentId), str(file_path))
+    else:
+        asyncio.create_task(_process_document_background(
+            str(documentId), str(file_path)))
+
+    return {"status": "success", "message": "Document processing restarted", "documentId": str(documentId)}
 
 
 @router.websocket("/ws/documents")

@@ -1,11 +1,13 @@
 from __future__ import annotations
 
+import re
 import uuid
 
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.document import JiraTask, Risk, UserStory
+from app.schemas.response import RisksOutput, StructuredOutput, TasksOutput, UserStoriesOutput
 
 
 class StructuredOutputRepository:
@@ -61,7 +63,7 @@ class StructuredOutputRepository:
         user_story = await self.get_user_story(user_story_id)
         if user_story is None:
             return None
-        
+
         if role is not None:
             user_story.role = role
         if feature is not None:
@@ -72,7 +74,7 @@ class StructuredOutputRepository:
             user_story.acceptance_criteria = acceptance_criteria
         if priority is not None:
             user_story.priority = priority
-        
+
         user_story.is_edited = True
         await self._session.commit()
         await self._session.refresh(user_story)
@@ -82,7 +84,7 @@ class StructuredOutputRepository:
         user_story = await self.get_user_story(user_story_id)
         if user_story is None:
             return False
-        
+
         await self._session.delete(user_story)
         await self._session.commit()
         return True
@@ -133,7 +135,7 @@ class StructuredOutputRepository:
         task = await self.get_jira_task(task_id)
         if task is None:
             return None
-        
+
         if title is not None:
             task.title = title
         if description is not None:
@@ -142,7 +144,7 @@ class StructuredOutputRepository:
             task.acceptance_criteria = acceptance_criteria
         if estimated_effort is not None:
             task.estimated_effort = estimated_effort
-        
+
         task.is_edited = True
         await self._session.commit()
         await self._session.refresh(task)
@@ -152,7 +154,7 @@ class StructuredOutputRepository:
         task = await self.get_jira_task(task_id)
         if task is None:
             return False
-        
+
         await self._session.delete(task)
         await self._session.commit()
         return True
@@ -203,7 +205,7 @@ class StructuredOutputRepository:
         risk = await self.get_risk(risk_id)
         if risk is None:
             return None
-        
+
         if description is not None:
             risk.description = description
         if severity is not None:
@@ -212,7 +214,7 @@ class StructuredOutputRepository:
             risk.category = category
         if mitigation is not None:
             risk.mitigation = mitigation
-        
+
         risk.is_edited = True
         await self._session.commit()
         await self._session.refresh(risk)
@@ -222,7 +224,91 @@ class StructuredOutputRepository:
         risk = await self.get_risk(risk_id)
         if risk is None:
             return False
-        
+
         await self._session.delete(risk)
         await self._session.commit()
         return True
+
+    async def create_from_query_structured_output(
+        self,
+        document_id: uuid.UUID,
+        structured_output: StructuredOutput,
+    ) -> None:
+        if isinstance(structured_output, TasksOutput):
+            for item in structured_output.items:
+                title = (item.title or "").strip()
+                description = (item.description or "").strip()
+                if not title or not description:
+                    continue
+                self._session.add(
+                    JiraTask(
+                        document_id=document_id,
+                        title=title,
+                        description=description,
+                        acceptance_criteria=[],
+                        estimated_effort=None,
+                    )
+                )
+            await self._session.commit()
+            return
+
+        if isinstance(structured_output, UserStoriesOutput):
+            for item in structured_output.items:
+                feature = (item.title or "").strip()
+                story = (item.story or "").strip()
+                if not feature or not story:
+                    continue
+                role, parsed_feature, benefit = _parse_user_story(
+                    story, fallback_feature=feature)
+                self._session.add(
+                    UserStory(
+                        document_id=document_id,
+                        role=role,
+                        feature=parsed_feature,
+                        benefit=benefit,
+                        acceptance_criteria=[],
+                        priority="Medium",
+                    )
+                )
+            await self._session.commit()
+            return
+
+        if isinstance(structured_output, RisksOutput):
+            for item in structured_output.items:
+                risk = (item.risk or "").strip()
+                impact = (item.impact or "").strip()
+                if not risk:
+                    continue
+                description = risk
+                mitigation = impact or "TBD"
+                self._session.add(
+                    Risk(
+                        document_id=document_id,
+                        description=description,
+                        severity="Medium",
+                        category="General",
+                        mitigation=mitigation,
+                    )
+                )
+            await self._session.commit()
+            return
+
+
+_USER_STORY_RE = re.compile(
+    r"^\s*as\s+an?\s+(?P<role>.+?)\s*,?\s*i\s+want\s+(?P<feature>.+?)(?:\s*,?\s*so\s+that\s+(?P<benefit>.+?))?\s*\.?\s*$",
+    re.IGNORECASE,
+)
+
+
+def _parse_user_story(story: str, fallback_feature: str) -> tuple[str, str, str]:
+    m = _USER_STORY_RE.match(story)
+    if not m:
+        role = "User"
+        feature = fallback_feature
+        benefit = story
+        return role, feature, benefit
+
+    role = (m.group("role") or "").strip() or "User"
+    feature = (m.group("feature") or "").strip() or fallback_feature
+    benefit = (m.group("benefit") or "").strip() or story
+    return role, feature, benefit
