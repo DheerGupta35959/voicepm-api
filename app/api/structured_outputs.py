@@ -7,6 +7,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.rbac import require_permission
 from app.core.tenancy import get_tenant_session
+from app.core.config import get_settings
 from app.models.document import Document
 from app.repositories.document_repo import DocumentRepository
 from app.repositories.structured_output_repo import StructuredOutputRepository
@@ -14,6 +15,7 @@ from app.schemas.structured_output import (
     JiraTaskCreate,
     JiraTaskResponse,
     JiraTaskUpdate,
+    RegenerateResponse,
     RiskCreate,
     RiskResponse,
     RiskUpdate,
@@ -22,6 +24,8 @@ from app.schemas.structured_output import (
     UserStoryResponse,
     UserStoryUpdate,
 )
+from app.services.llm_service import LlmService
+from app.services.regenerate_service import RegenerateStructuredOutputService
 
 router = APIRouter(prefix="/api/structured-outputs", tags=["structured-outputs"])
 
@@ -228,3 +232,88 @@ async def delete_risk(
     if not success:
         raise HTTPException(status_code=404, detail="Risk not found")
     return {"message": "Risk deleted successfully"}
+
+
+# Regenerate endpoints
+@router.post("/documents/{document_id}/regenerate/user-stories", response_model=RegenerateResponse)
+async def regenerate_user_stories(
+    document_id: uuid.UUID,
+    _perm=Depends(require_permission("query", "execute")),
+    document: Document = Depends(get_document_or_404),
+    session: AsyncSession = Depends(get_tenant_session),
+) -> RegenerateResponse:
+    """Regenerate user stories from document content using AI."""
+    doc_repo = DocumentRepository(session)
+    output_repo = StructuredOutputRepository(session)
+    llm_service = LlmService(_settings=get_settings())
+    
+    regenerate_service = RegenerateStructuredOutputService(
+        settings=get_settings(),
+        llm_service=llm_service,
+        doc_repo=doc_repo,
+        output_repo=output_repo,
+    )
+    
+    count = await regenerate_service.regenerate_user_stories(document_id)
+    
+    return RegenerateResponse(
+        message=f"Successfully regenerated {count} user stories",
+        count=count,
+        type="user_stories",
+    )
+
+
+@router.post("/documents/{document_id}/regenerate/jira-tasks", response_model=RegenerateResponse)
+async def regenerate_jira_tasks(
+    document_id: uuid.UUID,
+    _perm=Depends(require_permission("query", "execute")),
+    document: Document = Depends(get_document_or_404),
+    session: AsyncSession = Depends(get_tenant_session),
+) -> RegenerateResponse:
+    """Regenerate Jira tasks from document content using AI."""
+    doc_repo = DocumentRepository(session)
+    output_repo = StructuredOutputRepository(session)
+    llm_service = LlmService(_settings=get_settings())
+    
+    regenerate_service = RegenerateStructuredOutputService(
+        settings=get_settings(),
+        llm_service=llm_service,
+        doc_repo=doc_repo,
+        output_repo=output_repo,
+    )
+    
+    count = await regenerate_service.regenerate_jira_tasks(document_id)
+    
+    return RegenerateResponse(
+        message=f"Successfully regenerated {count} Jira tasks",
+        count=count,
+        type="jira_tasks",
+    )
+
+
+@router.post("/documents/{document_id}/regenerate/risks", response_model=RegenerateResponse)
+async def regenerate_risks(
+    document_id: uuid.UUID,
+    _perm=Depends(require_permission("query", "execute")),
+    document: Document = Depends(get_document_or_404),
+    session: AsyncSession = Depends(get_tenant_session),
+) -> RegenerateResponse:
+    """Regenerate risks from document content using AI."""
+    doc_repo = DocumentRepository(session)
+    output_repo = StructuredOutputRepository(session)
+    llm_service = LlmService(_settings=get_settings())
+    
+    regenerate_service = RegenerateStructuredOutputService(
+        settings=get_settings(),
+        llm_service=llm_service,
+        doc_repo=doc_repo,
+        output_repo=output_repo,
+    )
+    
+    count = await regenerate_service.regenerate_risks(document_id)
+    
+    return RegenerateResponse(
+        message=f"Successfully regenerated {count} risks",
+        count=count,
+        type="risks",
+    )

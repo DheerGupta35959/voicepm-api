@@ -100,3 +100,13 @@ class StructuredOutputsResponse(BaseModel):
     user_stories: list[UserStoryResponse]
     jira_tasks: list[JiraTaskResponse]
     risks: list[RiskResponse]
+
+
+class RegenerateRequest(BaseModel):
+    documentId: str
+
+
+class RegenerateResponse(BaseModel):
+    message: str
+    count: int
+    type: str
