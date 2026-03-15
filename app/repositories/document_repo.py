@@ -71,3 +71,11 @@ class DocumentRepository:
             select(Message).where(Message.conversation_id == conversation_id).order_by(Message.created_at.asc())
         )
         return list(result.scalars().all())
+
+    async def list_conversations(self, document_id: uuid.UUID | None = None, limit: int = 10) -> list[Conversation]:
+        query = select(Conversation)
+        if document_id is not None:
+            query = query.where(Conversation.document_id == document_id)
+        query = query.order_by(Conversation.created_at.desc()).limit(limit)
+        result = await self._session.execute(query)
+        return list(result.scalars().all())

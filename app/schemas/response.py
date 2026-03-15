@@ -52,3 +52,13 @@ class ConversationMessage(BaseModel):
 
 class ConversationHistoryResponse(BaseModel):
     messages: list[ConversationMessage]
+
+
+class ConversationSummary(BaseModel):
+    id: uuid.UUID
+    documentId: uuid.UUID
+    createdAt: str
+
+
+class ConversationsListResponse(BaseModel):
+    conversations: list[ConversationSummary]

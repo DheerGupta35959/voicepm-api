@@ -1,0 +1,228 @@
+from __future__ import annotations
+
+import uuid
+
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.models.document import JiraTask, Risk, UserStory
+
+
+class StructuredOutputRepository:
+    def __init__(self, session: AsyncSession) -> None:
+        self._session = session
+
+    # User Stories
+    async def create_user_story(
+        self,
+        document_id: uuid.UUID,
+        role: str,
+        feature: str,
+        benefit: str,
+        acceptance_criteria: list[str] | None = None,
+        priority: str = "Medium",
+    ) -> UserStory:
+        user_story = UserStory(
+            document_id=document_id,
+            role=role,
+            feature=feature,
+            benefit=benefit,
+            acceptance_criteria=acceptance_criteria or [],
+            priority=priority,
+        )
+        self._session.add(user_story)
+        await self._session.commit()
+        await self._session.refresh(user_story)
+        return user_story
+
+    async def get_user_stories(self, document_id: uuid.UUID) -> list[UserStory]:
+        result = await self._session.execute(
+            select(UserStory)
+            .where(UserStory.document_id == document_id)
+            .order_by(UserStory.created_at.desc())
+        )
+        return list(result.scalars().all())
+
+    async def get_user_story(self, user_story_id: uuid.UUID) -> UserStory | None:
+        result = await self._session.execute(
+            select(UserStory).where(UserStory.id == user_story_id)
+        )
+        return result.scalar_one_or_none()
+
+    async def update_user_story(
+        self,
+        user_story_id: uuid.UUID,
+        role: str | None = None,
+        feature: str | None = None,
+        benefit: str | None = None,
+        acceptance_criteria: list[str] | None = None,
+        priority: str | None = None,
+    ) -> UserStory | None:
+        user_story = await self.get_user_story(user_story_id)
+        if user_story is None:
+            return None
+        
+        if role is not None:
+            user_story.role = role
+        if feature is not None:
+            user_story.feature = feature
+        if benefit is not None:
+            user_story.benefit = benefit
+        if acceptance_criteria is not None:
+            user_story.acceptance_criteria = acceptance_criteria
+        if priority is not None:
+            user_story.priority = priority
+        
+        user_story.is_edited = True
+        await self._session.commit()
+        await self._session.refresh(user_story)
+        return user_story
+
+    async def delete_user_story(self, user_story_id: uuid.UUID) -> bool:
+        user_story = await self.get_user_story(user_story_id)
+        if user_story is None:
+            return False
+        
+        await self._session.delete(user_story)
+        await self._session.commit()
+        return True
+
+    # Jira Tasks
+    async def create_jira_task(
+        self,
+        document_id: uuid.UUID,
+        title: str,
+        description: str,
+        acceptance_criteria: list[str] | None = None,
+        estimated_effort: str | None = None,
+    ) -> JiraTask:
+        jira_task = JiraTask(
+            document_id=document_id,
+            title=title,
+            description=description,
+            acceptance_criteria=acceptance_criteria or [],
+            estimated_effort=estimated_effort,
+        )
+        self._session.add(jira_task)
+        await self._session.commit()
+        await self._session.refresh(jira_task)
+        return jira_task
+
+    async def get_jira_tasks(self, document_id: uuid.UUID) -> list[JiraTask]:
+        result = await self._session.execute(
+            select(JiraTask)
+            .where(JiraTask.document_id == document_id)
+            .order_by(JiraTask.created_at.desc())
+        )
+        return list(result.scalars().all())
+
+    async def get_jira_task(self, task_id: uuid.UUID) -> JiraTask | None:
+        result = await self._session.execute(
+            select(JiraTask).where(JiraTask.id == task_id)
+        )
+        return result.scalar_one_or_none()
+
+    async def update_jira_task(
+        self,
+        task_id: uuid.UUID,
+        title: str | None = None,
+        description: str | None = None,
+        acceptance_criteria: list[str] | None = None,
+        estimated_effort: str | None = None,
+    ) -> JiraTask | None:
+        task = await self.get_jira_task(task_id)
+        if task is None:
+            return None
+        
+        if title is not None:
+            task.title = title
+        if description is not None:
+            task.description = description
+        if acceptance_criteria is not None:
+            task.acceptance_criteria = acceptance_criteria
+        if estimated_effort is not None:
+            task.estimated_effort = estimated_effort
+        
+        task.is_edited = True
+        await self._session.commit()
+        await self._session.refresh(task)
+        return task
+
+    async def delete_jira_task(self, task_id: uuid.UUID) -> bool:
+        task = await self.get_jira_task(task_id)
+        if task is None:
+            return False
+        
+        await self._session.delete(task)
+        await self._session.commit()
+        return True
+
+    # Risks
+    async def create_risk(
+        self,
+        document_id: uuid.UUID,
+        description: str,
+        severity: str = "Medium",
+        category: str = "General",
+        mitigation: str | None = None,
+    ) -> Risk:
+        risk = Risk(
+            document_id=document_id,
+            description=description,
+            severity=severity,
+            category=category,
+            mitigation=mitigation or "",
+        )
+        self._session.add(risk)
+        await self._session.commit()
+        await self._session.refresh(risk)
+        return risk
+
+    async def get_risks(self, document_id: uuid.UUID) -> list[Risk]:
+        result = await self._session.execute(
+            select(Risk)
+            .where(Risk.document_id == document_id)
+            .order_by(Risk.created_at.desc())
+        )
+        return list(result.scalars().all())
+
+    async def get_risk(self, risk_id: uuid.UUID) -> Risk | None:
+        result = await self._session.execute(
+            select(Risk).where(Risk.id == risk_id)
+        )
+        return result.scalar_one_or_none()
+
+    async def update_risk(
+        self,
+        risk_id: uuid.UUID,
+        description: str | None = None,
+        severity: str | None = None,
+        category: str | None = None,
+        mitigation: str | None = None,
+    ) -> Risk | None:
+        risk = await self.get_risk(risk_id)
+        if risk is None:
+            return None
+        
+        if description is not None:
+            risk.description = description
+        if severity is not None:
+            risk.severity = severity
+        if category is not None:
+            risk.category = category
+        if mitigation is not None:
+            risk.mitigation = mitigation
+        
+        risk.is_edited = True
+        await self._session.commit()
+        await self._session.refresh(risk)
+        return risk
+
+    async def delete_risk(self, risk_id: uuid.UUID) -> bool:
+        risk = await self.get_risk(risk_id)
+        if risk is None:
+            return False
+        
+        await self._session.delete(risk)
+        await self._session.commit()
+        return True

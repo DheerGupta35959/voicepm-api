@@ -11,7 +11,13 @@ from app.core.tenancy import get_tenant_session
 from app.repositories.document_repo import DocumentRepository
 from app.repositories.embedding_repo import EmbeddingRepository
 from app.schemas.query import QueryRequest
-from app.schemas.response import ConversationHistoryResponse, ConversationMessage, QueryResponse
+from app.schemas.response import (
+    ConversationHistoryResponse,
+    ConversationMessage,
+    ConversationsListResponse,
+    ConversationSummary,
+    QueryResponse,
+)
 from app.services.embedding_service import EmbeddingService
 from app.services.llm_service import LlmService
 from app.services.rag_service import RagService
@@ -106,3 +112,21 @@ async def get_conversation_history(
             ConversationMessage(role=("user" if m.role == "user" else "assistant"), content=m.content) for m in messages
         ]
     )
+
+
+@router.get("/conversations", response_model=ConversationsListResponse)
+async def list_conversations(
+    documentId: uuid.UUID | None = None,
+    limit: int = 10,
+    _perm=Depends(require_permission("query", "execute")),
+    session: AsyncSession = Depends(get_tenant_session),
+) -> ConversationsListResponse:
+    doc_repo = DocumentRepository(session)
+    conversations = await doc_repo.list_conversations(document_id=documentId, limit=limit)
+    return ConversationsListResponse(
+        conversations=[
+            ConversationSummary(id=c.id, documentId=c.document_id, createdAt=c.created_at.isoformat())
+            for c in conversations
+        ]
+    )
+

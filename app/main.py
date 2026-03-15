@@ -19,6 +19,7 @@ from app.api.auth import router as auth_router
 from app.api.health import router as health_router
 from app.api.query import router as query_router
 from app.api.rbac_admin import router as rbac_router
+from app.api.structured_outputs import router as structured_outputs_router
 from app.api.tenants import router as tenants_router
 from app.api.upload import router as upload_router
 from app.api.voice import router as voice_router
@@ -114,6 +115,7 @@ def create_app() -> FastAPI:
     app.include_router(upload_router)
     app.include_router(query_router)
     app.include_router(voice_router)
+    app.include_router(structured_outputs_router)
     return app
 
 
