@@ -1,8 +1,9 @@
 from __future__ import annotations
 
+import io
+import sys
 from urllib.parse import urlparse
 
-import httpx
 from openai import AsyncOpenAI
 from tenacity import retry, stop_after_attempt, wait_exponential
 
@@ -47,38 +48,34 @@ class VoiceService:
         if not self._settings.sarvam_api_key:
             raise RuntimeError("SARVAM_API_KEY is not configured.")
 
-        urls = [
-            "https://api.sarvam.ai/v1/speech-to-text",
-            "https://api.sarvam.ai/v1/speech-to-text/transcribe",
-        ]
-        files = {
-            "file": (
-                self._normalize_filename(filename, content_type),
-                audio_bytes,
-                content_type or "application/octet-stream",
-            )
-        }
-        data = {"model": self._settings.sarvam_stt_model, "mode": self._settings.sarvam_stt_mode}
-        if self._settings.sarvam_stt_language_code:
-            data["language_code"] = self._settings.sarvam_stt_language_code
-        headers = {"api-subscription-key": self._settings.sarvam_api_key}
+        try:
+            from sarvamai import AsyncSarvamAI
+        except ModuleNotFoundError as exc:
+            raise RuntimeError(
+                f"Sarvam STT requires the 'sarvamai' package. Install it in the same environment running the API. "
+                f"(python={sys.executable})"
+            ) from exc
 
-        timeout = httpx.Timeout(self._settings.request_timeout_seconds)
-        async with httpx.AsyncClient(timeout=timeout) as client:
-            last_exc: Exception | None = None
-            for url in urls:
-                try:
-                    resp = await client.post(url, headers=headers, data=data, files=files)
-                    resp.raise_for_status()
-                    payload = resp.json()
-                    return str(payload.get("transcript") or "").strip()
-                except httpx.HTTPStatusError as exc:
-                    last_exc = exc
-                    if exc.response.status_code != 404:
-                        raise
-            if last_exc is not None:
-                raise last_exc
-            raise RuntimeError("Sarvam transcription failed.")
+        file_obj = io.BytesIO(audio_bytes)
+        file_obj.name = self._normalize_filename(filename, content_type)
+
+        client = AsyncSarvamAI(api_subscription_key=self._settings.sarvam_api_key)
+        kwargs: dict[str, object] = {
+            "file": file_obj,
+            "model": self._settings.sarvam_stt_model,
+            "mode": self._settings.sarvam_stt_mode,
+        }
+        if self._settings.sarvam_stt_language_code:
+            kwargs["language_code"] = self._settings.sarvam_stt_language_code
+
+        response = await client.speech_to_text.transcribe(**kwargs)
+        transcript = getattr(response, "transcript", None)
+        if transcript is None and isinstance(response, dict):
+            transcript = response.get("transcript")
+        text = str(transcript or "").strip()
+        if not text:
+            raise RuntimeError("Sarvam transcription returned empty transcript.")
+        return text
 
     def _normalize_filename(self, filename: str, content_type: str | None) -> str:
         name = (filename or "audio").strip() or "audio"

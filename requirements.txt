@@ -19,6 +19,7 @@ celery>=5.4.0
 
 openai>=1.40.0
 tenacity>=8.2.3
+sarvamai
 
 pypdf>=4.2.0
 langchain-text-splitters>=0.2.0
