@@ -8,6 +8,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import Settings, get_settings
+from app.core.database import get_db_session
 from app.core.rbac import ensure_default_roles_for_tenant
 from app.core.security import create_access_token, create_refresh_token, hash_password, verify_password
 from app.core.tenancy import get_tenant_session, require_tenant_id
@@ -94,7 +95,7 @@ async def login(
 @router.get("/tenant-resolve")
 async def resolve_tenant_by_email(
     email: str,
-    session: AsyncSession = Depends(get_tenant_session),
+    session: AsyncSession = Depends(get_db_session),
 ) -> dict:
     """Resolve tenant ID and name by user email."""
     email = _normalize_email(email)
