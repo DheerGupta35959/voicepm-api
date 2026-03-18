@@ -1,73 +1,31 @@
 services:
-  postgres:
-    image: pgvector/pgvector:pg16
-    environment:
-      POSTGRES_USER: voicepm
-      POSTGRES_PASSWORD: voicepm
-      POSTGRES_DB: voicepm
-    ports:
-      - "5432:5432"
-    volumes:
-      - postgres_data:/var/lib/postgresql/data
-
-  redis:
-    image: redis:7-alpine
-    ports:
-      - "6379:6379"
-    volumes:
-      - redis_data:/data
-
   backend:
     build:
       context: .
       dockerfile: Dockerfile
-    environment:
-      DATABASE_URL: postgresql+asyncpg://voicepm:voicepm@postgres:5432/voicepm
-      DATABASE_URL_SYNC: postgresql+psycopg://voicepm:voicepm@postgres:5432/voicepm
-      REDIS_URL: redis://redis:6379/0
-      JWT_SECRET_KEY: ${JWT_SECRET_KEY:-dev-secret}
-      CORS_ALLOW_ORIGINS: ${CORS_ALLOW_ORIGINS:-["http://localhost:5173","http://localhost:3000"]}
-      CORS_ALLOW_ALL: ${CORS_ALLOW_ALL:-true}
-      OPENAI_API_KEY: ${OPENAI_API_KEY}
-      OPENAI_BASE_URL: ${OPENAI_BASE_URL:-https://api.openai.com/v1}
-      LIVEKIT_URL: ws://livekit:7880
-      LIVEKIT_API_KEY: ${LIVEKIT_API_KEY:-devkey}
-      LIVEKIT_API_SECRET: ${LIVEKIT_API_SECRET:-secret}
-      UPLOAD_DIR: /app/data/uploads
-    depends_on:
-      - postgres
-      - redis
+    env_file:
+      - .env
+    depends_on: []
     ports:
       - "8000:8000"
     volumes:
-      - uploads_data:/app/data/uploads
+      - ./data/uploads:/app/data/uploads
 
   worker:
     build:
       context: .
       dockerfile: Dockerfile
     command: celery -A app.workers.tasks.celery_app worker -l info
-    environment:
-      DATABASE_URL: postgresql+asyncpg://voicepm:voicepm@postgres:5432/voicepm
-      DATABASE_URL_SYNC: postgresql+psycopg://voicepm:voicepm@postgres:5432/voicepm
-      REDIS_URL: redis://redis:6379/0
-      JWT_SECRET_KEY: ${JWT_SECRET_KEY:-dev-secret}
-      CORS_ALLOW_ORIGINS: ${CORS_ALLOW_ORIGINS:-["http://localhost:5173","http://localhost:3000"]}
-      CORS_ALLOW_ALL: ${CORS_ALLOW_ALL:-true}
-      OPENAI_API_KEY: ${OPENAI_API_KEY}
-      OPENAI_BASE_URL: ${OPENAI_BASE_URL:-https://api.openai.com/v1}
-      UPLOAD_DIR: /app/data/uploads
-    depends_on:
-      - postgres
-      - redis
+    env_file:
+      - .env
+    depends_on: []
     volumes:
-      - uploads_data:/app/data/uploads
+      - ./data/uploads:/app/data/uploads
 
   livekit:
     image: livekit/livekit-server:latest
     command: --config /etc/livekit.yaml
-    depends_on:
-      - redis
+    depends_on: []
     ports:
       - "7880:7880"
       - "7881:7881"
@@ -79,24 +37,9 @@ services:
     build:
       context: ./voice-agent
       dockerfile: Dockerfile
-    environment:
-      BACKEND_URL: http://backend:8000
-      VOICEPM_DOCUMENT_ID: ${VOICEPM_DOCUMENT_ID:-}
-      LIVEKIT_URL: ws://livekit:7880
-      LIVEKIT_API_KEY: ${LIVEKIT_API_KEY:-devkey}
-      LIVEKIT_API_SECRET: ${LIVEKIT_API_SECRET:-secret}
-      LIVEKIT_ROOM_NAME: ${LIVEKIT_ROOM_NAME:-voicepm}
-      SARVAM_API_KEY: ${SARVAM_API_KEY}
-      SARVAM_STT_MODEL: ${SARVAM_STT_MODEL:-saaras:v3}
-      SARVAM_STT_MODE: ${SARVAM_STT_MODE:-transcribe}
-      SARVAM_STT_LANGUAGE_CODE: ${SARVAM_STT_LANGUAGE_CODE:-unknown}
-      SARVAM_TTS_MODEL: ${SARVAM_TTS_MODEL:-bulbul:v3}
-      SARVAM_TTS_VOICE: ${SARVAM_TTS_VOICE:-}
+    env_file:
+      - .env
     depends_on:
       - backend
-      - livekit
 
-volumes:
-  postgres_data:
-  redis_data:
-  uploads_data:
+
