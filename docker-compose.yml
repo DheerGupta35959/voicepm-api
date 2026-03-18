@@ -1,8 +1,6 @@
 services:
   backend:
-    build:
-      context: .
-      dockerfile: Dockerfile
+    image: ${voicepm_image:-registry.toshalinfotech.com/voicepm/api/prod:latest}
     env_file:
       - .env
     depends_on: []
@@ -12,9 +10,7 @@ services:
       - ./data/uploads:/app/data/uploads
 
   worker:
-    build:
-      context: .
-      dockerfile: Dockerfile
+    image: ${voicepm_image:-registry.toshalinfotech.com/voicepm/api/prod:latest}
     command: celery -A app.workers.tasks.celery_app worker -l info
     env_file:
       - .env
