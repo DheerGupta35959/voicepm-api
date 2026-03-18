@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import io
+import logging
 import sys
 from urllib.parse import urlparse
 
@@ -8,6 +9,8 @@ from openai import AsyncOpenAI
 from tenacity import retry, stop_after_attempt, wait_exponential
 
 from app.core.config import Settings
+
+logger = logging.getLogger(__name__)
 
 
 class VoiceService:
@@ -36,7 +39,8 @@ class VoiceService:
 
     @retry(stop=stop_after_attempt(3), wait=wait_exponential(multiplier=0.5, min=0.5, max=4))
     async def _transcribe_with_openai(self, audio_bytes: bytes, filename: str, content_type: str | None) -> str:
-        file_arg = (self._normalize_filename(filename, content_type), audio_bytes, content_type or "application/octet-stream")
+        file_arg = (self._normalize_filename(filename, content_type),
+                    audio_bytes, content_type or "application/octet-stream")
         result = await self._client.audio.transcriptions.create(
             model=self._settings.openai_whisper_model,
             file=file_arg,
@@ -56,10 +60,22 @@ class VoiceService:
                 f"(python={sys.executable})"
             ) from exc
 
-        file_obj = io.BytesIO(audio_bytes)
-        file_obj.name = self._normalize_filename(filename, content_type)
+        # Convert webm/ogg audio to wav format for Sarvam AI compatibility
+        processed_audio_bytes = audio_bytes
+        if content_type and ("webm" in content_type or "ogg" in content_type):
+            try:
+                processed_audio_bytes = self._convert_to_wav(audio_bytes)
+            except Exception as e:
+                logger.warning(
+                    "Failed to convert audio to WAV, trying with original format: %s", e)
+                processed_audio_bytes = audio_bytes
 
-        client = AsyncSarvamAI(api_subscription_key=self._settings.sarvam_api_key)
+        file_obj = io.BytesIO(processed_audio_bytes)
+        file_obj.name = self._normalize_filename(
+            filename, content_type).rsplit('.', 1)[0] + '.wav'
+
+        client = AsyncSarvamAI(
+            api_subscription_key=self._settings.sarvam_api_key)
         kwargs: dict[str, object] = {
             "file": file_obj,
             "model": self._settings.sarvam_stt_model,
@@ -74,7 +90,8 @@ class VoiceService:
             transcript = response.get("transcript")
         text = str(transcript or "").strip()
         if not text:
-            raise RuntimeError("Sarvam transcription returned empty transcript.")
+            raise RuntimeError(
+                "Sarvam transcription returned empty transcript.")
         return text
 
     def _normalize_filename(self, filename: str, content_type: str | None) -> str:
@@ -91,3 +108,32 @@ class VoiceService:
         if "mp4" in ct or "m4a" in ct:
             return f"{name}.m4a"
         return f"{name}.bin"
+
+    def _convert_to_wav(self, audio_bytes: bytes) -> bytes:
+        """
+        Convert audio bytes to WAV format using pydub.
+        This handles WebM/Opus and other formats properly.
+        """
+        try:
+            from pydub import AudioSegment
+
+            # Load audio from bytes
+            audio = AudioSegment.from_file(io.BytesIO(audio_bytes))
+
+            # Convert to WAV format with standard parameters for speech recognition
+            wav_buffer = io.BytesIO()
+            audio.export(
+                wav_buffer,
+                format='wav',
+                parameters=[
+                    '-acodec', 'pcm_s16le',
+                    '-ar', '16000',
+                    '-ac', '1'
+                ]
+            )
+            return wav_buffer.getvalue()
+        except Exception as e:
+            # If conversion fails, return original bytes with a warning
+            logger.warning(
+                "Audio conversion to WAV failed, using original format: %s", e)
+            return audio_bytes

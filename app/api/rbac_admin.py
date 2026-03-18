@@ -4,10 +4,12 @@ import uuid
 
 from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy import delete, select
+from sqlalchemy.orm import selectinload
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.rbac import require_permission, seed_global_permissions
+from app.core.auth import get_current_user
 from app.core.security import hash_password
 from app.core.tenancy import get_tenant_session, require_tenant_id
 from app.models.identity import Permission, Role, RolePermission, User, UserRole
@@ -18,6 +20,7 @@ from app.schemas.rbac import (
     RoleResponse,
     UserCreateRequest,
     UserListItem,
+    UserResponse,
     UserRolesUpdateRequest,
     UserUpdateRequest,
 )
@@ -97,6 +100,32 @@ async def list_users(
     return [UserListItem.model_validate(u, from_attributes=True) for u in result.scalars().all()]
 
 
+@router.get("/users/me", response_model=UserResponse)
+async def get_current_user_with_roles(
+    user: User = Depends(get_current_user),
+    session: AsyncSession = Depends(get_tenant_session),
+) -> UserResponse:
+    # Load user with roles
+    result = await session.execute(
+        select(User).options(
+            selectinload(User.user_roles).selectinload(UserRole.role)
+        ).where(User.id == user.id)
+    )
+    full_user = result.scalar_one_or_none()
+    if full_user is None:
+        raise HTTPException(status_code=404, detail="User not found.")
+    
+    # Return user with role names
+    return UserResponse(
+        id=full_user.id,
+        email=full_user.email,
+        is_active=full_user.is_active,
+        created_at=full_user.created_at,
+        updated_at=full_user.updated_at,
+        role_names=[role.name for role in full_user.roles]
+    )
+
+
 @router.put("/users/{user_id}/roles", response_model=UserListItem)
 async def set_user_roles(
     user_id: uuid.UUID,
@@ -165,18 +194,6 @@ async def create_user(
     return UserListItem.model_validate(user, from_attributes=True)
 
 
-@router.get("/users/{user_id}", response_model=UserListItem)
-async def get_user(
-    user_id: uuid.UUID,
-    _perm=Depends(require_permission("rbac", "read")),
-    session: AsyncSession = Depends(get_tenant_session),
-) -> UserListItem:
-    user = (await session.execute(select(User).where(User.id == user_id))).scalar_one_or_none()
-    if user is None:
-        raise HTTPException(status_code=404, detail="User not found.")
-    return UserListItem.model_validate(user, from_attributes=True)
-
-
 @router.put("/users/{user_id}", response_model=UserListItem)
 async def update_user(
     user_id: uuid.UUID,
@@ -221,6 +238,18 @@ async def update_user(
         raise HTTPException(status_code=409, detail="Email already registered in this tenant.")
     
     await session.refresh(user)
+    return UserListItem.model_validate(user, from_attributes=True)
+
+
+@router.get("/users/{user_id}", response_model=UserListItem)
+async def get_user(
+    user_id: uuid.UUID,
+    _perm=Depends(require_permission("rbac", "read")),
+    session: AsyncSession = Depends(get_tenant_session),
+) -> UserListItem:
+    user = (await session.execute(select(User).where(User.id == user_id))).scalar_one_or_none()
+    if user is None:
+        raise HTTPException(status_code=404, detail="User not found.")
     return UserListItem.model_validate(user, from_attributes=True)
 
 

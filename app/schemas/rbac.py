@@ -53,3 +53,12 @@ class UserUpdateRequest(BaseModel):
     roleIds: list[uuid.UUID] | None = Field(default=None)
 
     model_config = {"populate_by_name": True}
+
+
+class UserResponse(BaseModel):
+    id: uuid.UUID
+    email: str
+    is_active: bool
+    created_at: datetime
+    updated_at: datetime
+    role_names: list[str] = Field(default_factory=list)

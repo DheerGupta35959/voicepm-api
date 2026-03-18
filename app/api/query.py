@@ -37,8 +37,8 @@ def get_llm_service(settings: Settings = Depends(get_settings)) -> LlmService:
 @router.post("/query", response_model=QueryResponse)
 async def query_document(
     request: QueryRequest,
-    _perm=Depends(require_permission("query", "execute")),
     session: AsyncSession = Depends(get_tenant_session),
+    _perm=Depends(require_permission("query", "execute")),
     settings: Settings = Depends(get_settings),
     embedding_service: EmbeddingService = Depends(get_embedding_service),
     llm_service: LlmService = Depends(get_llm_service),
@@ -116,8 +116,8 @@ async def query_document(
 @router.get("/conversations/{conversationId}", response_model=ConversationHistoryResponse)
 async def get_conversation_history(
     conversationId: uuid.UUID,
-    _perm=Depends(require_permission("query", "execute")),
     session: AsyncSession = Depends(get_tenant_session),
+    _perm=Depends(require_permission("query", "execute")),
 ) -> ConversationHistoryResponse:
     doc_repo = DocumentRepository(session)
     conversation = await doc_repo.get_conversation(conversationId)
@@ -135,8 +135,8 @@ async def get_conversation_history(
 async def list_conversations(
     documentId: uuid.UUID | None = None,
     limit: int = 10,
-    _perm=Depends(require_permission("query", "execute")),
     session: AsyncSession = Depends(get_tenant_session),
+    _perm=Depends(require_permission("query", "execute")),
 ) -> ConversationsListResponse:
     doc_repo = DocumentRepository(session)
     conversations = await doc_repo.list_conversations(document_id=documentId, limit=limit)
