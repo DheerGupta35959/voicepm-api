@@ -20,7 +20,7 @@ pipeline {
             }
 
             agent {
-                label 'docker_agent'
+                label 'docker_agent_7'
             }
 
             stages{

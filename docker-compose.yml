@@ -1,16 +1,18 @@
 services:
   backend:
     image: ${voicepm_image:-registry.toshalinfotech.com/voicepm/api/prod:latest}
+    restart: unless-stopped
     env_file:
       - .env
     depends_on: []
     ports:
-      - "8000:8000"
+      - "5002:5002"
     volumes:
       - ./data/uploads:/app/data/uploads
 
   worker:
     image: ${voicepm_image:-registry.toshalinfotech.com/voicepm/api/prod:latest}
+    restart: unless-stopped
     command: celery -A app.workers.tasks.celery_app worker -l info
     env_file:
       - .env
@@ -18,24 +20,12 @@ services:
     volumes:
       - ./data/uploads:/app/data/uploads
 
-  livekit:
-    image: livekit/livekit-server:latest
-    command: --config /etc/livekit.yaml
-    depends_on: []
-    ports:
-      - "7880:7880"
-      - "7881:7881"
-      - "50000-50100:50000-50100/udp"
-    volumes:
-      - ./livekit.yaml:/etc/livekit.yaml:ro
-
   voice-agent:
     build:
       context: ./voice-agent
       dockerfile: Dockerfile
+    restart: unless-stopped
     env_file:
       - .env
     depends_on:
       - backend
-
-
