@@ -60,7 +60,8 @@ class DocumentRepository:
         return result.scalar_one_or_none()
 
     async def add_message(self, conversation_id: uuid.UUID, role: str, content: str) -> Message:
-        message = Message(conversation_id=conversation_id, role=role, content=content)
+        message = Message(conversation_id=conversation_id,
+                          role=role, content=content)
         self._session.add(message)
         await self._session.commit()
         await self._session.refresh(message)
@@ -68,7 +69,8 @@ class DocumentRepository:
 
     async def list_messages(self, conversation_id: uuid.UUID) -> list[Message]:
         result = await self._session.execute(
-            select(Message).where(Message.conversation_id == conversation_id).order_by(Message.created_at.asc())
+            select(Message).where(Message.conversation_id ==
+                                  conversation_id).order_by(Message.created_at.asc())
         )
         return list(result.scalars().all())
 
@@ -79,3 +81,12 @@ class DocumentRepository:
         query = query.order_by(Conversation.created_at.desc()).limit(limit)
         result = await self._session.execute(query)
         return list(result.scalars().all())
+
+    async def delete_document(self, document_id: uuid.UUID) -> bool:
+        """Delete a document by ID. Returns True if deleted, False if not found."""
+        document = await self.get_document(document_id)
+        if document is None:
+            return False
+        await self._session.delete(document)
+        await self._session.commit()
+        return True

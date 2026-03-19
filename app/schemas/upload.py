@@ -23,3 +23,8 @@ class DocumentListItem(BaseModel):
     updatedAt: datetime = Field(alias="updated_at")
 
     model_config = {"populate_by_name": True}
+
+
+class DocumentDeleteResponse(BaseModel):
+    message: str
+    documentId: uuid.UUID

@@ -22,10 +22,13 @@ class Settings(BaseSettings):
         ...,
         description="SQLAlchemy URL for Celery worker. Recommended: postgresql+psycopg://user:pass@host:5432/db",
     )
-    redis_url: str = Field(..., description="Redis URL, used for Celery broker/backend.")
+    redis_url: str = Field(...,
+                           description="Redis URL, used for Celery broker/backend.")
 
-    cors_allow_origins: list[str] = Field(default_factory=lambda: ["http://localhost:5173", "http://localhost:3000"])
-    cors_allow_all: bool = Field(False, description="Allow all origins (development only).")
+    cors_allow_origins: list[str] = Field(
+        default_factory=lambda: ["http://localhost:5173", "http://localhost:3000"])
+    cors_allow_all: bool = Field(
+        False, description="Allow all origins (development only).")
 
     jwt_secret_key: str = Field("dev-secret", description="JWT signing key.")
     jwt_algorithm: str = Field("HS256", description="JWT signing algorithm.")
@@ -34,14 +37,25 @@ class Settings(BaseSettings):
     jwt_refresh_token_days: int = Field(30, ge=1, le=365)
 
     openai_api_key: str = Field(..., description="OpenAI API key.")
-    openai_base_url: AnyUrl = Field("https://api.openai.com/v1", description="OpenAI-compatible base URL.")
-    openai_chat_model: str = Field("gpt-4o-mini", description="Chat completion model.")
-    openai_embedding_model: str = Field("text-embedding-3-small", description="Embedding model (1536 dims).")
-    openai_whisper_model: str = Field("whisper-1", description="Whisper transcription model.")
+    openai_base_url: AnyUrl = Field(
+        "https://api.openai.com/v1", description="OpenAI-compatible base URL.")
+    openai_chat_model: str = Field(
+        "gpt-4o-mini", description="Chat completion model.")
+    openai_embedding_model: str = Field(
+        "text-embedding-3-small", description="Embedding model (1536 dims).")
+    openai_whisper_model: str = Field(
+        "whisper-1", description="Whisper transcription model.")
+    openai_tts_model: str = Field(
+        "gpt-4o-mini-tts", description="TTS model for speech synthesis.")
+    openai_tts_voice: str = Field(
+        "alloy", description="Default TTS voice (alloy, echo, fable, onyx, nova, shimmer).")
 
-    stt_provider: Literal["openai", "sarvam"] = Field("openai", description="Speech-to-text provider.")
-    sarvam_api_key: str | None = Field(None, description="Sarvam API key for speech-to-text.")
-    sarvam_stt_model: str = Field("saaras:v3", description="Sarvam STT model identifier.")
+    stt_provider: Literal["openai", "sarvam"] = Field(
+        "openai", description="Speech-to-text provider.")
+    sarvam_api_key: str | None = Field(
+        None, description="Sarvam API key for speech-to-text.")
+    sarvam_stt_model: str = Field(
+        "saaras:v3", description="Sarvam STT model identifier.")
     sarvam_stt_mode: Literal["transcribe", "translate", "verbatim", "translit", "codemix"] = Field(
         "transcribe",
         description="Sarvam STT output mode (saaras:v3).",
@@ -51,13 +65,18 @@ class Settings(BaseSettings):
         description="Sarvam STT language code in BCP-47 format (or 'unknown' for auto-detect).",
     )
 
-    livekit_url: str | None = Field(None, description="LiveKit URL (ws://... or wss://...).")
-    livekit_api_key: str | None = Field(None, description="LiveKit API key for token generation.")
-    livekit_api_secret: str | None = Field(None, description="LiveKit API secret for token generation.")
+    livekit_url: str | None = Field(
+        None, description="LiveKit URL (ws://... or wss://...).")
+    livekit_api_key: str | None = Field(
+        None, description="LiveKit API key for token generation.")
+    livekit_api_secret: str | None = Field(
+        None, description="LiveKit API secret for token generation.")
 
-    upload_dir: Path = Field(Path("./data/uploads"), description="Directory for uploaded documents.")
+    upload_dir: Path = Field(Path("./data/uploads"),
+                             description="Directory for uploaded documents.")
     max_upload_size_mb: int = Field(20, ge=1, le=200)
-    allowed_extensions: set[str] = Field(default_factory=lambda: {"pdf", "txt", "md"})
+    allowed_extensions: set[str] = Field(
+        default_factory=lambda: {"pdf", "txt", "md"})
 
     chunk_size_tokens: int = Field(800, ge=100, le=4000)
     chunk_overlap_tokens: int = Field(100, ge=0, le=1000)
@@ -69,6 +88,9 @@ class Settings(BaseSettings):
     )
     structured_outputs_max_input_chars: int = Field(40000, ge=2000, le=200000)
     structured_outputs_max_items: int = Field(15, ge=1, le=100)
+
+    document_min_text_length: int = Field(100, ge=10, le=10000)
+    document_min_quality_score: float = Field(0.3, ge=0.0, le=1.0)
 
     request_timeout_seconds: float = Field(30.0, ge=1.0, le=300.0)
 

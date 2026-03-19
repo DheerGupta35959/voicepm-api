@@ -18,6 +18,44 @@ class VoiceService:
         self._settings = settings
         self._client = AsyncOpenAI(**settings.to_openai_kwargs())
 
+    # ==================== TEXT-TO-SPEECH ====================
+
+    async def synthesize_speech(self, text: str, voice: str = "alloy") -> bytes:
+        """
+        Convert text to speech using OpenAI TTS API.
+        Returns audio bytes in MP3 format.
+        """
+        try:
+            response = await self._client.audio.speech.create(
+                model=self._settings.openai_tts_model,
+                voice=voice,
+                input=text,
+                response_format="mp3",
+            )
+            return response.content
+        except Exception as e:
+            logger.error(f"TTS synthesis failed: {e}")
+            raise RuntimeError(f"Text-to-speech synthesis failed: {e}")
+
+    async def synthesize_speech_stream(self, text: str, voice: str = "alloy"):
+        """
+        Stream text-to-speech audio as chunks for real-time playback.
+        Returns an async generator of audio chunks.
+        """
+        try:
+            async with self._client.audio.speech.with_streaming_response.create(
+                model=self._settings.openai_tts_model,
+                voice=voice,
+                input=text,
+                response_format="mp3",
+            ) as response:
+                async for chunk in response.iter_bytes(chunk_size=4096):
+                    if chunk:
+                        yield chunk
+        except Exception as e:
+            logger.error(f"TTS streaming failed: {e}")
+            raise RuntimeError(f"Text-to-speech streaming failed: {e}")
+
     async def transcribe_audio(self, audio_bytes: bytes, filename: str, content_type: str | None) -> str:
         if not audio_bytes:
             return ""

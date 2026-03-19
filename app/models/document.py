@@ -90,6 +90,11 @@ class Document(Base, TenantScopedMixin):
         cascade="all, delete-orphan",
         lazy="selectin",
     )
+    query_metrics: Mapped[list["QueryMetric"]] = relationship(
+        back_populates="document",
+        cascade="all, delete-orphan",
+        lazy="selectin",
+    )
 
 
 class DocumentChunk(Base, TenantScopedMixin):
@@ -105,6 +110,29 @@ class DocumentChunk(Base, TenantScopedMixin):
     chunk_index: Mapped[int] = mapped_column(Integer, nullable=False)
 
     document: Mapped[Document] = relationship(back_populates="chunks")
+
+
+class QueryMetric(Base, TenantScopedMixin):
+    __tablename__ = "query_metrics"
+
+    id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    conversation_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), nullable=False, index=True)
+    document_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("documents.id"), nullable=False, index=True)
+    response_time_ms: Mapped[int] = mapped_column(Integer, nullable=False)
+    user_feedback: Mapped[str | None] = mapped_column(
+        String(20), nullable=True)  # "helpful", "not_helpful", null
+    query_text: Mapped[str] = mapped_column(Text, nullable=False)
+    answer_length: Mapped[int] = mapped_column(Integer, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        nullable=False,
+        default=lambda: datetime.now(timezone.utc),
+    )
+
+    document: Mapped[Document] = relationship(back_populates="query_metrics")
 
 
 # Enums for structured outputs

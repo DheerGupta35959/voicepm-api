@@ -34,6 +34,44 @@ class RefreshRequest(BaseModel):
     refreshToken: str = Field(min_length=1)
 
 
+class ChangePasswordRequest(BaseModel):
+    currentPassword: str = Field(min_length=1)
+    newPassword: str = Field(min_length=8, max_length=200)
+
+
+class ChangePasswordResponse(BaseModel):
+    message: str
+
+
+class UserSettingsUpdateRequest(BaseModel):
+    language: str | None = Field(default=None, min_length=2, max_length=10)
+    notifications_email: bool | None = None
+    notifications_voice: bool | None = None
+
+
+class UserSettingsResponse(BaseModel):
+    email: str
+    language: str
+    notifications_email: bool
+    notifications_voice: bool
+
+
+class AppConfigUpdateRequest(BaseModel):
+    stt_provider: str | None = None
+    tts_provider: str | None = None
+    chunk_size: int | None = Field(default=None, ge=100, le=4000)
+    chunk_overlap: int | None = Field(default=None, ge=0, le=1000)
+    rag_top_k: int | None = Field(default=None, ge=1, le=20)
+
+
+class AppConfigResponse(BaseModel):
+    stt_provider: str
+    tts_provider: str
+    chunk_size: int
+    chunk_overlap: int
+    rag_top_k: int
+
+
 class TokenPairResponse(BaseModel):
     accessToken: str
     refreshToken: str

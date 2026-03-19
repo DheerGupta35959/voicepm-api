@@ -18,7 +18,7 @@ from app.core.security import decode_token
 from app.core.tenancy import get_tenant_session
 from app.models.identity import User
 from app.repositories.document_repo import DocumentRepository
-from app.schemas.upload import DocumentListItem, UploadResponse
+from app.schemas.upload import DocumentListItem, UploadResponse, DocumentDeleteResponse
 from app.workers.tasks import celery_worker_available, process_document
 
 
@@ -143,6 +143,40 @@ async def list_documents(
     repo = DocumentRepository(session)
     docs = await repo.list_documents()
     return [DocumentListItem.model_validate(d, from_attributes=True) for d in docs]
+
+
+@router.delete("/documents/{documentId}", response_model=DocumentDeleteResponse)
+async def delete_document(
+    documentId: uuid.UUID,
+    _perm=Depends(require_permission("documents", "delete")),
+    session: AsyncSession = Depends(get_tenant_session),
+    settings: Settings = Depends(get_settings),
+) -> DocumentDeleteResponse:
+    """Delete a document and its associated file."""
+    repo = DocumentRepository(session)
+    document = await repo.get_document(documentId)
+
+    if not document:
+        raise HTTPException(status_code=404, detail="Document not found.")
+
+    # Try to delete the physical file
+    stored_name = f"{document.id}_{Path(document.filename).name}"
+    file_path = settings.upload_dir / stored_name
+    if file_path.exists():
+        try:
+            file_path.unlink()
+        except OSError:
+            pass  # Continue even if file deletion fails
+
+    # Delete from database (cascades to chunks, user_stories, jira_tasks, risks)
+    deleted = await repo.delete_document(documentId)
+    if not deleted:
+        raise HTTPException(status_code=404, detail="Document not found.")
+
+    return DocumentDeleteResponse(
+        message="Document deleted successfully.",
+        documentId=documentId
+    )
 
 
 @router.post("/documents/{documentId}/retry")

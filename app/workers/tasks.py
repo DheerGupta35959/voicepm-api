@@ -54,7 +54,8 @@ def _publish_document_update(document: Document) -> None:
             "error_message": document.error_message,
             "updated_at": updated_at_str,
         }
-        _get_redis().publish(f"voicepm:tenant:{document.tenant_id}:documents", json.dumps(payload))
+        _get_redis().publish(
+            f"voicepm:tenant:{document.tenant_id}:documents", json.dumps(payload))
     except Exception:
         pass
 
@@ -117,7 +118,7 @@ def _safe_json_loads(content: str) -> dict[str, Any]:
         end = content.rfind("}")
         if start != -1 and end != -1 and end > start:
             try:
-                parsed = json.loads(content[start : end + 1])
+                parsed = json.loads(content[start: end + 1])
                 if isinstance(parsed, dict):
                     return parsed
             except Exception:
@@ -206,7 +207,8 @@ def process_document(document_id: str, file_path: str) -> None:
         acquired = True
     if not acquired:
         try:
-            celery_app.send_task("voicepm.process_document", args=[document_id, file_path], countdown=30)
+            celery_app.send_task("voicepm.process_document", args=[
+                                 document_id, file_path], countdown=30)
         except Exception:
             pass
         return
@@ -214,7 +216,8 @@ def process_document(document_id: str, file_path: str) -> None:
     session = _open_session()
     try:
         if not path.exists():
-            document = session.execute(select(Document).where(Document.id == doc_id)).scalar_one_or_none()
+            document = session.execute(select(Document).where(
+                Document.id == doc_id)).scalar_one_or_none()
             if document is None:
                 logger.warning("Document missing document_id=%s", document_id)
                 return
@@ -224,7 +227,8 @@ def process_document(document_id: str, file_path: str) -> None:
             _publish_document_update(document)
             return
 
-        document = session.execute(select(Document).where(Document.id == doc_id)).scalar_one_or_none()
+        document = session.execute(select(Document).where(
+            Document.id == doc_id)).scalar_one_or_none()
         if document is None:
             logger.warning("Document missing document_id=%s", document_id)
             return
@@ -252,6 +256,23 @@ def process_document(document_id: str, file_path: str) -> None:
             _publish_document_update(document)
             raise
 
+        # Validate document quality (soft validation - warnings only)
+        validation_result = processor.validate_document(text, path)
+        for warning in validation_result.warnings:
+            logger.warning(
+                "Document quality warning document_id=%s: %s", document_id, warning)
+
+        # If validation fails completely, mark as failed
+        if not validation_result.is_valid:
+            document.status = "failed"
+            document.progress = 5
+            document.error_message = f"Document validation failed: {validation_result.warnings[0] if validation_result.warnings else 'Quality below threshold'}"
+            session.commit()
+            _publish_document_update(document)
+            logger.warning("Document validation failed document_id=%s score=%.2f",
+                           document_id, validation_result.quality_score)
+            return
+
         document.progress = 5
         session.commit()
         _publish_document_update(document)
@@ -267,7 +288,8 @@ def process_document(document_id: str, file_path: str) -> None:
             document.error_message = "No text extracted from document."
             session.commit()
             _publish_document_update(document)
-            logger.warning("No text extracted document_id=%s file=%s", document_id, file_path)
+            logger.warning(
+                "No text extracted document_id=%s file=%s", document_id, file_path)
             return
 
         document.progress = 10
@@ -284,8 +306,9 @@ def process_document(document_id: str, file_path: str) -> None:
         batch_size = 64
         total = len(chunks)
         for i in range(0, total, batch_size):
-            batch = chunks[i : i + batch_size]
-            response = client.embeddings.create(model=settings.openai_embedding_model, input=batch)
+            batch = chunks[i: i + batch_size]
+            response = client.embeddings.create(
+                model=settings.openai_embedding_model, input=batch)
             embeddings.extend([item.embedding for item in response.data])
             done = min(i + batch_size, total)
             document.progress = 10 + int((done / total) * 80)
@@ -305,7 +328,8 @@ def process_document(document_id: str, file_path: str) -> None:
             pass
 
         session.execute(
-            delete(DocumentChunk).where(DocumentChunk.document_id == doc_id, DocumentChunk.tenant_id == document.tenant_id)
+            delete(DocumentChunk).where(DocumentChunk.document_id ==
+                                        doc_id, DocumentChunk.tenant_id == document.tenant_id)
         )
         for idx, (content, embedding) in enumerate(zip(chunks, embeddings, strict=True)):
             session.add(
@@ -321,33 +345,42 @@ def process_document(document_id: str, file_path: str) -> None:
 
         if settings.generate_structured_outputs_on_process:
             existing_story = session.execute(
-                select(UserStory.id).where(UserStory.document_id == doc_id, UserStory.tenant_id == document.tenant_id).limit(1)
+                select(UserStory.id).where(UserStory.document_id == doc_id,
+                                           UserStory.tenant_id == document.tenant_id).limit(1)
             ).scalar_one_or_none()
             existing_task = session.execute(
-                select(JiraTask.id).where(JiraTask.document_id == doc_id, JiraTask.tenant_id == document.tenant_id).limit(1)
+                select(JiraTask.id).where(JiraTask.document_id == doc_id,
+                                          JiraTask.tenant_id == document.tenant_id).limit(1)
             ).scalar_one_or_none()
             existing_risk = session.execute(
-                select(Risk.id).where(Risk.document_id == doc_id, Risk.tenant_id == document.tenant_id).limit(1)
+                select(Risk.id).where(Risk.document_id == doc_id,
+                                      Risk.tenant_id == document.tenant_id).limit(1)
             ).scalar_one_or_none()
 
             if existing_story is None and existing_task is None and existing_risk is None:
                 try:
-                    snippet = (text or "")[: settings.structured_outputs_max_input_chars]
-                    prompt = _build_structured_outputs_prompt(snippet, document.filename)
+                    snippet = (text or "")[
+                        : settings.structured_outputs_max_input_chars]
+                    prompt = _build_structured_outputs_prompt(
+                        snippet, document.filename)
                     completion = client.chat.completions.create(
                         model=settings.openai_chat_model,
                         response_format={"type": "json_object"},
                         messages=[
-                            {"role": "system", "content": "You are an AI product assistant."},
+                            {"role": "system",
+                                "content": "You are an AI product assistant."},
                             {"role": "user", "content": prompt},
                         ],
                     )
                     content = completion.choices[0].message.content or "{}"
                     payload = _safe_json_loads(content)
 
-                    user_stories = payload.get("user_stories") if isinstance(payload, dict) else None
-                    jira_tasks = payload.get("jira_tasks") if isinstance(payload, dict) else None
-                    risks = payload.get("risks") if isinstance(payload, dict) else None
+                    user_stories = payload.get("user_stories") if isinstance(
+                        payload, dict) else None
+                    jira_tasks = payload.get("jira_tasks") if isinstance(
+                        payload, dict) else None
+                    risks = payload.get("risks") if isinstance(
+                        payload, dict) else None
 
                     created = {"user_stories": 0, "jira_tasks": 0, "risks": 0}
 
@@ -367,8 +400,10 @@ def process_document(document_id: str, file_path: str) -> None:
                                     role=role,
                                     feature=feature,
                                     benefit=benefit,
-                                    acceptance_criteria=_coerce_str_list(raw.get("acceptance_criteria")),
-                                    priority=_coerce_priority(raw.get("priority")),
+                                    acceptance_criteria=_coerce_str_list(
+                                        raw.get("acceptance_criteria")),
+                                    priority=_coerce_priority(
+                                        raw.get("priority")),
                                 )
                             )
                             created["user_stories"] += 1
@@ -378,18 +413,21 @@ def process_document(document_id: str, file_path: str) -> None:
                             if not isinstance(raw, dict):
                                 continue
                             title = str(raw.get("title") or "").strip()
-                            description = str(raw.get("description") or "").strip()
+                            description = str(
+                                raw.get("description") or "").strip()
                             if not title or not description:
                                 continue
                             estimated_effort = raw.get("estimated_effort")
-                            estimated_effort_str = str(estimated_effort).strip() if estimated_effort is not None else None
+                            estimated_effort_str = str(estimated_effort).strip(
+                            ) if estimated_effort is not None else None
                             session.add(
                                 JiraTask(
                                     tenant_id=document.tenant_id,
                                     document_id=doc_id,
                                     title=title,
                                     description=description,
-                                    acceptance_criteria=_coerce_str_list(raw.get("acceptance_criteria")),
+                                    acceptance_criteria=_coerce_str_list(
+                                        raw.get("acceptance_criteria")),
                                     estimated_effort=estimated_effort_str or None,
                                 )
                             )
@@ -399,9 +437,12 @@ def process_document(document_id: str, file_path: str) -> None:
                         for raw in risks[: settings.structured_outputs_max_items]:
                             if not isinstance(raw, dict):
                                 continue
-                            description = str(raw.get("description") or "").strip()
-                            mitigation = str(raw.get("mitigation") or "").strip()
-                            category = str(raw.get("category") or "").strip() or "General"
+                            description = str(
+                                raw.get("description") or "").strip()
+                            mitigation = str(
+                                raw.get("mitigation") or "").strip()
+                            category = str(raw.get("category")
+                                           or "").strip() or "General"
                             if not description or not mitigation:
                                 continue
                             session.add(
@@ -409,7 +450,8 @@ def process_document(document_id: str, file_path: str) -> None:
                                     tenant_id=document.tenant_id,
                                     document_id=doc_id,
                                     description=description,
-                                    severity=_coerce_priority(raw.get("severity")),
+                                    severity=_coerce_priority(
+                                        raw.get("severity")),
                                     category=category,
                                     mitigation=mitigation,
                                 )
@@ -427,17 +469,20 @@ def process_document(document_id: str, file_path: str) -> None:
                         )
                 except Exception:
                     session.rollback()
-                    logger.exception("Structured output generation failed document_id=%s", document_id)
+                    logger.exception(
+                        "Structured output generation failed document_id=%s", document_id)
 
         document.status = "completed"
         document.progress = 100
         document.error_message = None
         session.commit()
         _publish_document_update(document)
-        logger.info("Processed document_id=%s chunks=%s", document_id, len(chunks))
+        logger.info("Processed document_id=%s chunks=%s",
+                    document_id, len(chunks))
     except Exception as e:
         try:
-            document = session.execute(select(Document).where(Document.id == doc_id)).scalar_one_or_none()
+            document = session.execute(select(Document).where(
+                Document.id == doc_id)).scalar_one_or_none()
             if document is not None and document.status != "completed":
                 document.status = "failed"
                 document.error_message = str(e)

@@ -8,12 +8,13 @@ from pydantic import BaseModel, ValidationError
 from tenacity import retry, stop_after_attempt, wait_exponential
 
 from app.core.config import Settings
-from app.schemas.response import StructuredOutput
+from app.schemas.response import Citation, StructuredOutput
 
 
 class LlmRagResult(BaseModel):
     answer: str
     structuredOutput: StructuredOutput | None = None
+    citations: list[Citation] | None = None
 
 
 class LlmService:
@@ -37,7 +38,8 @@ class LlmService:
         try:
             return LlmRagResult.model_validate(payload)
         except ValidationError:
-            answer = str(payload.get("answer") or payload.get("response") or "").strip()
+            answer = str(payload.get("answer")
+                         or payload.get("response") or "").strip()
             if answer:
                 return LlmRagResult(answer=answer, structuredOutput=None)
             return LlmRagResult(answer=content.strip(), structuredOutput=None)
@@ -53,7 +55,7 @@ class LlmService:
             end = content.rfind("}")
             if start != -1 and end != -1 and end > start:
                 try:
-                    parsed = json.loads(content[start : end + 1])
+                    parsed = json.loads(content[start: end + 1])
                     if isinstance(parsed, dict):
                         return parsed
                 except json.JSONDecodeError:

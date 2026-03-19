@@ -40,10 +40,18 @@ StructuredOutput = Annotated[Union[TasksOutput,
                                    UserStoriesOutput, RisksOutput], Field(discriminator="type")]
 
 
+class Citation(BaseModel):
+    content: str
+    chunk_index: int
+    document_name: str
+    score: float
+
+
 class QueryResponse(BaseModel):
     conversationId: uuid.UUID
     answer: str
     structuredOutput: StructuredOutput | None = None
+    citations: list[Citation] | None = None
 
 
 class ConversationMessage(BaseModel):
@@ -64,3 +72,31 @@ class ConversationSummary(BaseModel):
 
 class ConversationsListResponse(BaseModel):
     conversations: list[ConversationSummary]
+
+
+class FeedbackRequest(BaseModel):
+    feedback: Literal["helpful", "not_helpful"]
+
+
+class QueryMetricItem(BaseModel):
+    id: uuid.UUID
+    conversation_id: uuid.UUID
+    document_id: uuid.UUID
+    response_time_ms: int
+    user_feedback: str | None
+    query_text: str
+    answer_length: int
+    created_at: str
+
+
+class MetricsSummary(BaseModel):
+    avg_response_time_ms: float
+    total_queries: int
+    helpful_count: int
+    not_helpful_count: int
+    helpful_percentage: float | None
+
+
+class MetricsResponse(BaseModel):
+    metrics: list[QueryMetricItem]
+    summary: MetricsSummary

@@ -6,7 +6,7 @@ from typing import Any
 try:
     import casbin
     from casbin.model import Model
-                                
+
     try:
         from casbin.persist import adapter as _persist_module
         from casbin.persist.adapter import Adapter as _AdapterBase
@@ -46,6 +46,7 @@ BASE_PERMISSIONS: list[str] = [
     "rbac:write",
     "documents:read",
     "documents:write",
+    "documents:delete",
     "query:execute",
     "voice:execute",
 ]
@@ -143,10 +144,11 @@ async def ensure_default_roles_for_tenant(session: AsyncSession, tenant_id: uuid
     perm_rows = await session.execute(select(Permission))
     perms_by_name = {p.name: p for p in perm_rows.scalars().all()}
 
-    admin_perm_ids = [perms_by_name[name].id for name in BASE_PERMISSIONS if name in perms_by_name]
+    admin_perm_ids = [
+        perms_by_name[name].id for name in BASE_PERMISSIONS if name in perms_by_name]
     member_perm_ids = [
         perms_by_name[name].id
-        for name in ("documents:read", "documents:write", "query:execute", "voice:execute")
+        for name in ("documents:read", "documents:write", "documents:delete", "query:execute", "voice:execute")
         if name in perms_by_name
     ]
 
@@ -156,7 +158,8 @@ async def ensure_default_roles_for_tenant(session: AsyncSession, tenant_id: uuid
         to_add = [pid for pid in permission_ids if pid not in existing_ids]
         if not to_add:
             return
-        session.add_all([RolePermission(role_id=role.id, permission_id=pid) for pid in to_add])
+        session.add_all(
+            [RolePermission(role_id=role.id, permission_id=pid) for pid in to_add])
         await session.commit()
 
     await _attach(admin_role, admin_perm_ids)
@@ -167,7 +170,8 @@ async def build_enforcer_for_user(session: AsyncSession, user: User) -> casbin.E
     if casbin is None:
         raise RuntimeError(_CASBIN_IMPORT_ERROR)
     role_rows = await session.execute(
-        select(Role).join(UserRole, UserRole.role_id == Role.id).where(UserRole.user_id == user.id)
+        select(Role).join(UserRole, UserRole.role_id ==
+                          Role.id).where(UserRole.user_id == user.id)
     )
     roles = list(role_rows.scalars().all())
     if not roles:
@@ -195,7 +199,8 @@ async def build_enforcer_for_user(session: AsyncSession, user: User) -> casbin.E
             if parsed is None:
                 continue
             obj, act = parsed
-            policy_lines.append(f"p, role:{role.id}, {tenant_dom}, {obj}, {act}")
+            policy_lines.append(
+                f"p, role:{role.id}, {tenant_dom}, {obj}, {act}")
 
     adapter = _PolicyAdapter(policy_lines)
     enforcer = casbin.Enforcer(_build_model(), adapter, enable_log=False)
@@ -231,7 +236,8 @@ def require_permission(obj: str, act: str):
             allowed = await _has_permission_db(session, user, obj=obj, act=act)
         else:
             enforcer = await build_enforcer_for_user(session, user)
-            allowed = enforcer.enforce(f"user:{user.id}", str(user.tenant_id), obj, act)
+            allowed = enforcer.enforce(
+                f"user:{user.id}", str(user.tenant_id), obj, act)
         if not allowed:
             raise HTTPException(status_code=403, detail="Not authorized.")
 

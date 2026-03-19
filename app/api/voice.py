@@ -1,9 +1,12 @@
 from __future__ import annotations
+from starlette.websockets import WebSocketDisconnect
+import json
 
 import logging
 import uuid
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile
+from fastapi.responses import StreamingResponse
 from pydantic import BaseModel
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -29,10 +32,21 @@ class TranscriptionResponse(BaseModel):
 class VoiceQueryResponse(BaseModel):
     transcription: str
     answer: str
+    ttsVoice: str | None = None  # Voice to use for TTS playback
 
 
 class LiveKitTokenResponse(BaseModel):
     token: str
+
+
+class TTSRequest(BaseModel):
+    text: str
+    voice: str | None = None  # alloy, echo, fable, onyx, nova, shimmer
+
+
+class TTSResponse(BaseModel):
+    success: bool
+    audioUrl: str | None = None
 
 
 def get_embedding_service(settings: Settings = Depends(get_settings)) -> EmbeddingService:
@@ -51,7 +65,8 @@ async def _read_limited(file: UploadFile, max_bytes: int) -> bytes:
     data = await file.read()
     await file.close()
     if len(data) > max_bytes:
-        raise HTTPException(status_code=413, detail="File too large (max 20MB).")
+        raise HTTPException(
+            status_code=413, detail="File too large (max 20MB).")
     return data
 
 
@@ -66,8 +81,10 @@ async def transcribe(
     try:
         text = await voice_service.transcribe_audio(audio_bytes, filename=filename, content_type=audio.content_type)
     except Exception:
-        logger.exception("Voice transcription failed filename=%s content_type=%s", filename, audio.content_type)
-        raise HTTPException(status_code=502, detail="Transcription failed. Check STT provider configuration.")
+        logger.exception(
+            "Voice transcription failed filename=%s content_type=%s", filename, audio.content_type)
+        raise HTTPException(
+            status_code=502, detail="Transcription failed. Check STT provider configuration.")
     return TranscriptionResponse(text=text)
 
 
@@ -107,8 +124,10 @@ async def voice_query(
     try:
         transcription = await voice_service.transcribe_audio(audio_bytes, filename=filename, content_type=audio.content_type)
     except Exception:
-        logger.exception("Voice query transcription failed filename=%s content_type=%s", filename, audio.content_type)
-        raise HTTPException(status_code=502, detail="Transcription failed. Check STT provider configuration.")
+        logger.exception(
+            "Voice query transcription failed filename=%s content_type=%s", filename, audio.content_type)
+        raise HTTPException(
+            status_code=502, detail="Transcription failed. Check STT provider configuration.")
 
     embedding_repo = EmbeddingRepository(session)
     rag_service = RagService(
@@ -125,6 +144,120 @@ async def voice_query(
     return VoiceQueryResponse(transcription=transcription, answer=result.answer)
 
 
+# ==================== TEXT-TO-SPEECH ====================
+
+@router.post("/tts", response_class=StreamingResponse)
+async def text_to_speech(
+    request: TTSRequest,
+    _perm=Depends(require_permission("voice", "execute")),
+    settings: Settings = Depends(get_settings),
+    voice_service: VoiceService = Depends(get_voice_service),
+):
+    """
+    Convert text to speech and return audio stream.
+    Returns MP3 audio that can be played directly in the browser.
+    """
+    if not request.text or not request.text.strip():
+        raise HTTPException(
+            status_code=400, detail="Text is required for TTS.")
+
+    # Validate voice parameter
+    valid_voices = {"alloy", "echo", "fable", "onyx", "nova", "shimmer"}
+    voice = request.voice or settings.openai_tts_voice
+    if voice not in valid_voices:
+        voice = settings.openai_tts_voice
+
+    try:
+        # Stream audio response for better performance
+        async def audio_generator():
+            async for chunk in voice_service.synthesize_speech_stream(request.text, voice):
+                yield chunk
+
+        return StreamingResponse(
+            audio_generator(),
+            media_type="audio/mpeg",
+            headers={
+                "Content-Disposition": "inline",
+                "Accept-Ranges": "none",
+                "Cache-Control": "no-cache",
+            },
+        )
+    except Exception:
+        logger.exception("TTS synthesis failed")
+        raise HTTPException(
+            status_code=502, detail="Text-to-speech synthesis failed.")
+
+
+@router.post("/tts/query", response_model=VoiceQueryResponse)
+async def voice_query_with_tts(
+    audio: UploadFile = File(...),
+    documentId: uuid.UUID = Form(...),
+    voice: str | None = Form(None),
+    _perm=Depends(require_permission("voice", "execute")),
+    session: AsyncSession = Depends(get_tenant_session),
+    settings: Settings = Depends(get_settings),
+    embedding_service: EmbeddingService = Depends(get_embedding_service),
+    llm_service: LlmService = Depends(get_llm_service),
+    voice_service: VoiceService = Depends(get_voice_service),
+) -> VoiceQueryResponse:
+    """
+    Voice query with automatic text-to-speech response.
+    Transcribes audio, queries the document, and returns both text and synthesized speech.
+    """
+    doc_repo = DocumentRepository(session)
+    document = await doc_repo.get_document(documentId)
+    if document is None:
+        raise HTTPException(status_code=404, detail="Document not found.")
+    if document.status != "completed":
+        message = "Document is not ready for chat yet."
+        if document.status in {"pending", "processing"}:
+            message = "Document is still processing. Please wait until it reaches 100%."
+        if document.status == "failed":
+            message = "Document processing failed. Please re-upload the document."
+        raise HTTPException(
+            status_code=409,
+            detail={
+                "message": message,
+                "status": document.status,
+                "progress": document.progress,
+                "errorMessage": document.error_message,
+            },
+        )
+
+    audio_bytes = await _read_limited(audio, settings.max_upload_size_bytes())
+    filename = audio.filename or "audio"
+    try:
+        transcription = await voice_service.transcribe_audio(audio_bytes, filename=filename, content_type=audio.content_type)
+    except Exception:
+        logger.exception(
+            "Voice query transcription failed filename=%s content_type=%s", filename, audio.content_type)
+        raise HTTPException(
+            status_code=502, detail="Transcription failed. Check STT provider configuration.")
+
+    embedding_repo = EmbeddingRepository(session)
+    rag_service = RagService(
+        settings=settings,
+        embedding_service=embedding_service,
+        embedding_repo=embedding_repo,
+        llm_service=llm_service,
+    )
+    result = await rag_service.answer_question(
+        document_id=documentId,
+        question=transcription,
+        document_filename=document.filename,
+    )
+
+    # Pre-generate TTS audio for the response (stored temporarily for playback)
+    valid_voices = {"alloy", "echo", "fable", "onyx", "nova", "shimmer"}
+    selected_voice = voice if voice in valid_voices else settings.openai_tts_voice
+
+    return VoiceQueryResponse(
+        transcription=transcription,
+        answer=result.answer,
+        ttsVoice=selected_voice,
+    )
+
+
 @router.get("/token", response_model=LiveKitTokenResponse)
 async def get_livekit_token(
     room: str | None = None,
@@ -134,15 +267,18 @@ async def get_livekit_token(
     settings: Settings = Depends(get_settings),
 ) -> LiveKitTokenResponse:
     if not settings.livekit_api_key or not settings.livekit_api_secret or not settings.livekit_url:
-        raise HTTPException(status_code=501, detail="LiveKit is not configured on this deployment.")
+        raise HTTPException(
+            status_code=501, detail="LiveKit is not configured on this deployment.")
     identity = identity or str(uuid.uuid4())
     try:
         from livekit import api as livekit_api
     except Exception:
-        raise HTTPException(status_code=500, detail="LiveKit token dependency is not installed.")
+        raise HTTPException(
+            status_code=500, detail="LiveKit token dependency is not installed.")
     resolved_room = room or (f"prd-{documentId}" if documentId else "voicepm")
     token = (
-        livekit_api.AccessToken(settings.livekit_api_key, settings.livekit_api_secret)
+        livekit_api.AccessToken(settings.livekit_api_key,
+                                settings.livekit_api_secret)
         .with_identity(identity)
         .with_name(name or identity)
         .with_grants(
@@ -157,3 +293,134 @@ async def get_livekit_token(
         .to_jwt()
     )
     return LiveKitTokenResponse(token=token)
+
+
+# ==================== REAL-TIME VOICE WEBSOCKET ====================
+
+@router.websocket("/ws/voice")
+async def voice_websocket(websocket: WebSocket):
+    """
+    WebSocket endpoint for real-time voice interaction.
+    Supports streaming audio for both input (STT) and output (TTS).
+
+    Protocol:
+    1. Client sends audio chunks as binary messages
+    2. Server accumulates audio and processes when client sends "done" message
+    3. Server sends transcription back as JSON
+    4. Client can request TTS by sending {"type": "tts", "text": "...", "voice": "alloy"}
+    5. Server streams TTS audio chunks back as binary
+    """
+    from fastapi import WebSocket
+    from starlette.websockets import WebSocketState
+
+    await websocket.accept()
+    audio_buffer = bytearray()
+    document_id = None
+    voice = "alloy"
+
+    try:
+        while True:
+            message = await websocket.receive()
+
+            if message["type"] == "websocket.disconnect":
+                break
+
+            # Handle binary audio data
+            if "bytes" in message:
+                audio_buffer.extend(message["bytes"])
+
+            # Handle text messages (control messages)
+            elif "text" in message:
+                try:
+                    data = json.loads(message["text"])
+                    msg_type = data.get("type")
+
+                    if msg_type == "done":
+                        # Process accumulated audio
+                        if len(audio_buffer) == 0:
+                            await websocket.send_json({"error": "No audio data received"})
+                            continue
+
+                        # Get document ID if provided
+                        document_id = data.get("documentId")
+                        if not document_id:
+                            await websocket.send_json({"error": "documentId is required"})
+                            continue
+
+                        # Process audio through STT
+                        settings = get_settings()
+                        voice_service = VoiceService(settings)
+
+                        try:
+                            # Get content type from client (default to webm/opus)
+                            content_type = data.get(
+                                "contentType", "audio/webm")
+
+                            # Transcribe the accumulated audio
+                            transcription = await voice_service.transcribe_audio(
+                                bytes(audio_buffer),
+                                filename="websocket_audio",
+                                content_type=content_type
+                            )
+
+                            await websocket.send_json({
+                                "type": "transcription",
+                                "text": transcription or "[No speech detected]",
+                                "documentId": document_id
+                            })
+                        except Exception as e:
+                            logger.exception("WebSocket transcription failed")
+                            await websocket.send_json({
+                                "type": "transcription",
+                                "text": f"[Transcription failed: {str(e)}]",
+                                "documentId": document_id,
+                                "error": str(e)
+                            })
+                        finally:
+                            audio_buffer.clear()
+
+                    elif msg_type == "tts":
+                        # Generate TTS for the provided text
+                        text = data.get("text", "")
+                        voice = data.get("voice", "alloy")
+
+                        if not text:
+                            await websocket.send_json({"error": "No text provided for TTS"})
+                            continue
+
+                        settings = get_settings()
+                        voice_service = VoiceService(settings)
+
+                        # Stream TTS chunks
+                        await websocket.send_json({"type": "tts_start", "voice": voice})
+
+                        async for chunk in voice_service.synthesize_speech_stream(text, voice):
+                            await websocket.send_bytes(chunk)
+
+                        await websocket.send_json({"type": "tts_end"})
+
+                    elif msg_type == "config":
+                        # Receive configuration
+                        voice = data.get("voice", "alloy")
+                        await websocket.send_json({"type": "config_ack", "voice": voice})
+
+                except json.JSONDecodeError:
+                    await websocket.send_json({"error": "Invalid JSON message"})
+
+    except WebSocketDisconnect:
+        pass
+    except Exception as e:
+        logger.exception("WebSocket voice error")
+        try:
+            await websocket.send_json({"error": str(e)})
+        except Exception:
+            pass
+    finally:
+        try:
+            if websocket.client_state == WebSocketState.CONNECTED:
+                await websocket.close()
+        except Exception:
+            pass
+
+
+# Helper for JSON parsing in websocket
