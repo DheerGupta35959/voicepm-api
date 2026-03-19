@@ -15,7 +15,7 @@ pipeline {
 
         stage('Building Code For Master Branch'){
             when{
-                branch "master"
+                branch "main"
                 beforeAgent true
             }
 
