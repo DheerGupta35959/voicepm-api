@@ -40,6 +40,7 @@ pipeline {
                     steps{
                         sh 'echo voicepm_image=registry.toshalinfotech.com/voicepm/api/prod:0.$BUILD_NUMBER > .env'
                         sh 'echo publish_env=prod >> .env'
+                        sh 'docker compose --env-file .env down'
                         sh 'docker compose --env-file .env up -d'
                     }
                 }
