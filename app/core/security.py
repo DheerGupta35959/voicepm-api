@@ -10,7 +10,8 @@ from passlib.context import CryptContext
 from app.core.config import Settings
 
 
-_pwd_context = CryptContext(schemes=["bcrypt"], deprecated="auto")
+_pwd_context = CryptContext(schemes=[
+                            "bcrypt"], deprecated="auto", bcrypt__rounds=12, bcrypt__truncate_error=False)
 
 
 def hash_password(password: str) -> str:
@@ -58,7 +59,8 @@ def decode_token(token: str, settings: Settings) -> dict[str, Any]:
             settings.jwt_secret_key,
             algorithms=[settings.jwt_algorithm],
             issuer=settings.jwt_issuer,
-            options={"require_exp": True, "require_iat": True, "require_sub": True},
+            options={"require_exp": True,
+                     "require_iat": True, "require_sub": True},
         )
     except JWTError as e:
         raise ValueError("Invalid token") from e

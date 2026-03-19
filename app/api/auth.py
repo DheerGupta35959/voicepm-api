@@ -17,7 +17,7 @@ from app.schemas.auth import (
     AuthResponse, LoginRequest, RefreshRequest, RegisterRequest,
     TokenPairResponse, UserResponse, ChangePasswordRequest,
     ChangePasswordResponse, UserSettingsUpdateRequest, UserSettingsResponse,
-    AppConfigUpdateRequest, AppConfigResponse
+    AppConfigUpdateRequest, AppConfigResponse, RegisterWithTenantRequest
 )
 from app.core.security import decode_token
 
@@ -75,7 +75,64 @@ async def register(
         refreshToken=create_refresh_token(
             user_id=user.id, tenant_id=tenant_id, settings=settings),
     )
-    return AuthResponse(user=UserResponse.model_validate(user, from_attributes=True), tokens=tokens)
+    return AuthResponse(user=UserResponse.model_validate(user, from_attributes=True), tokens=tokens, tenantId=tenant_id)
+
+
+@router.post("/register-with-tenant", response_model=AuthResponse)
+async def register_with_tenant(
+    request: RegisterWithTenantRequest,
+    session: AsyncSession = Depends(get_db_session),
+    settings: Settings = Depends(get_settings),
+) -> AuthResponse:
+    """Register a new tenant with an admin user in a single call."""
+    from app.core.rbac import ensure_default_roles_for_tenant
+
+    # Create tenant
+    tenant = Tenant(name=request.tenant_name.strip())
+    session.add(tenant)
+    try:
+        await session.commit()
+    except IntegrityError:
+        await session.rollback()
+        raise HTTPException(
+            status_code=409, detail="Tenant name already exists.")
+    await session.refresh(tenant)
+    await ensure_default_roles_for_tenant(session, tenant.id)
+
+    # Create admin user (first user is always admin)
+    email = _normalize_email(request.email)
+    result = await session.execute(select(User).where(User.email == email))
+    if result.scalar_one_or_none() is not None:
+        raise HTTPException(
+            status_code=409, detail="Email already registered.")
+
+    role_row = await session.execute(select(Role).where(Role.name == "admin"))
+    role = role_row.scalar_one_or_none()
+    if role is None:
+        raise HTTPException(
+            status_code=500, detail="Default roles not initialized.")
+
+    user = User(email=email, password_hash=hash_password(
+        request.password), is_active=True)
+    session.add(user)
+    try:
+        await session.commit()
+    except IntegrityError:
+        await session.rollback()
+        raise HTTPException(
+            status_code=409, detail="Email already registered.")
+    await session.refresh(user)
+
+    session.add(UserRole(user_id=user.id, role_id=role.id))
+    await session.commit()
+
+    tokens = TokenPairResponse(
+        accessToken=create_access_token(
+            user_id=user.id, tenant_id=tenant.id, settings=settings),
+        refreshToken=create_refresh_token(
+            user_id=user.id, tenant_id=tenant.id, settings=settings),
+    )
+    return AuthResponse(user=UserResponse.model_validate(user, from_attributes=True), tokens=tokens, tenantId=tenant.id)
 
 
 @router.post("/login", response_model=AuthResponse)
@@ -102,7 +159,7 @@ async def login(
         refreshToken=create_refresh_token(
             user_id=user.id, tenant_id=tenant_id, settings=settings),
     )
-    return AuthResponse(user=UserResponse.model_validate(user, from_attributes=True), tokens=tokens)
+    return AuthResponse(user=UserResponse.model_validate(user, from_attributes=True), tokens=tokens, tenantId=tenant_id)
 
 
 @router.get("/tenant-resolve")
