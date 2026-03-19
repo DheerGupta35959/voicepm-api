@@ -20,7 +20,7 @@ class Settings(BaseSettings):
     )
     database_url_sync: str = Field(
         ...,
-        description="SQLAlchemy URL for Celery worker. Recommended: postgresql+psycopg://user:pass@host:5432/db",
+        description="SQLAlchemy URL for Celery worker. Recommended: postgresql+psycopg2://user:pass@host:5432/db",
     )
     redis_url: str = Field(...,
                            description="Redis URL, used for Celery broker/backend.")
