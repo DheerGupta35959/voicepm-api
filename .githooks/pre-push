@@ -1,0 +1,38 @@
+#!/bin/sh
+# Pre-push hook for voicepm-api
+# Runs tests before allowing push to catch import errors and other issues
+
+set -e
+
+echo "Running pre-push checks..."
+
+# Check if we're in the voicepm-api directory
+if [ ! -f "pytest.ini" ] && [ ! -f "requirements.txt" ]; then
+    echo "Not in voicepm-api directory, skipping tests"
+    exit 0
+fi
+
+# Run syntax check on Python files (catches import errors)
+echo "Checking Python syntax..."
+python -m py_compile app/**/*.py 2>/dev/null || python -m py_compile app/*.py app/**/*.py 2>/dev/null || true
+
+# Run ruff check for import errors and unused imports
+if command -v ruff >/dev/null 2>&1; then
+    echo "Running ruff linter..."
+    ruff check app/ || {
+        echo "Ruff found issues - fix with: ruff check --fix app/"
+        exit 1
+    }
+fi
+
+# Run tests if pytest is available
+if command -v pytest >/dev/null 2>&1; then
+    echo "Running tests..."
+    pytest tests/ -x -q --tb=short 2>/dev/null || {
+        echo "Tests failed - fix issues before pushing"
+        exit 1
+    }
+fi
+
+echo "Pre-push checks passed!"
+exit 0

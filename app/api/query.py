@@ -88,7 +88,6 @@ async def query_document(
                 error_detail["suggestion"] = "Please wait for processing to complete."
 
             if document.status == "failed":
-                error_msg = document.error_message or "Unknown error occurred."
                 message = f"Document '{document.filename}' processing failed."
                 error_detail["message"] = message
                 error_detail["suggestion"] = "Try re-uploading the document."
@@ -235,7 +234,7 @@ async def submit_feedback(
     _perm=Depends(require_permission("query", "execute")),
 ):
     """Submit feedback for a query response."""
-    from sqlalchemy import select, update
+    from sqlalchemy import select
     from app.models.document import QueryMetric
 
     # Find the most recent metric for this conversation
@@ -267,7 +266,7 @@ async def get_query_metrics(
     _perm=Depends(require_permission("query", "execute")),
 ) -> MetricsResponse:
     """Get query metrics for analytics."""
-    from sqlalchemy import select, func
+    from sqlalchemy import select
     from app.models.document import QueryMetric
 
     tenant_id = session.info.get("tenant_id")

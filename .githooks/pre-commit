@@ -1,0 +1,33 @@
+#!/bin/sh
+# Pre-commit hook for voicepm-api
+# Catches issues before commit
+
+set -e
+
+echo "Running pre-commit checks..."
+
+# Check if we're in the voicepm-api directory
+if [ ! -f "pytest.ini" ] && [ ! -f "requirements.txt" ]; then
+    exit 0
+fi
+
+# Run ruff check for linting (fast, catches many issues)
+if command -v ruff >/dev/null 2>&1; then
+    echo "Running ruff linter..."
+    ruff check app/ --output-format=concise || {
+        echo "Ruff found issues - fix with: ruff check --fix app/"
+        exit 1
+    }
+fi
+
+# Run ruff format check
+if command -v ruff >/dev/null 2>&1; then
+    echo "Checking ruff formatting..."
+    ruff format --check app/ || {
+        echo "Formatting issues - fix with: ruff format app/"
+        exit 1
+    }
+fi
+
+echo "Pre-commit checks passed!"
+exit 0

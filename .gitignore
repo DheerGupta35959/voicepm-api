@@ -20,4 +20,7 @@ env/
 .idea/
 .vscode/
 
+# Git hooks (hooks are stored in .githooks/)
+.git/hooks/
+
 data/uploads/

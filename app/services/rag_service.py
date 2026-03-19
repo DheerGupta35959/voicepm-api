@@ -7,7 +7,7 @@ from app.core.config import Settings
 from app.repositories.embedding_repo import EmbeddingRepository
 from app.services.embedding_service import EmbeddingService
 from app.services.llm_service import LlmService
-from app.schemas.response import Citation, LlmRagResult as LlmRagResultBase, StructuredOutput
+from app.schemas.response import Citation, LlmRagResult as LlmRagResultBase
 
 if TYPE_CHECKING:
     from app.models.message import Message
@@ -155,7 +155,8 @@ class RagService:
                 role_label = "User" if m.role == "user" else "Assistant"
                 history_lines.append(f"{role_label}: {m.content}")
             if history_lines:
-                history_section = "\n\nConversation History:\n" + "\n".join(history_lines) + "\n"
+                history_section = "\n\nConversation History:\n" + \
+                    "\n".join(history_lines) + "\n"
 
         return (
             "You are an AI product assistant.\n\n"

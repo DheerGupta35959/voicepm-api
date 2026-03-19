@@ -44,30 +44,36 @@ async def register(
     email = _normalize_email(request.email)
     result = await session.execute(select(User).where(User.email == email))
     if result.scalar_one_or_none() is not None:
-        raise HTTPException(status_code=409, detail="Email already registered in this tenant.")
+        raise HTTPException(
+            status_code=409, detail="Email already registered in this tenant.")
 
     user_count = await session.scalar(select(func.count(User.id)))
     role_name = "admin" if (user_count or 0) == 0 else "member"
     role_row = await session.execute(select(Role).where(Role.name == role_name))
     role = role_row.scalar_one_or_none()
     if role is None:
-        raise HTTPException(status_code=500, detail="Default roles not initialized.")
+        raise HTTPException(
+            status_code=500, detail="Default roles not initialized.")
 
-    user = User(email=email, password_hash=hash_password(request.password), is_active=True)
+    user = User(email=email, password_hash=hash_password(
+        request.password), is_active=True)
     session.add(user)
     try:
         await session.commit()
     except IntegrityError:
         await session.rollback()
-        raise HTTPException(status_code=409, detail="Email already registered in this tenant.")
+        raise HTTPException(
+            status_code=409, detail="Email already registered in this tenant.")
     await session.refresh(user)
 
     session.add(UserRole(user_id=user.id, role_id=role.id))
     await session.commit()
 
     tokens = TokenPairResponse(
-        accessToken=create_access_token(user_id=user.id, tenant_id=tenant_id, settings=settings),
-        refreshToken=create_refresh_token(user_id=user.id, tenant_id=tenant_id, settings=settings),
+        accessToken=create_access_token(
+            user_id=user.id, tenant_id=tenant_id, settings=settings),
+        refreshToken=create_refresh_token(
+            user_id=user.id, tenant_id=tenant_id, settings=settings),
     )
     return AuthResponse(user=UserResponse.model_validate(user, from_attributes=True), tokens=tokens)
 
@@ -91,8 +97,10 @@ async def login(
         raise HTTPException(status_code=401, detail="Invalid credentials.")
 
     tokens = TokenPairResponse(
-        accessToken=create_access_token(user_id=user.id, tenant_id=tenant_id, settings=settings),
-        refreshToken=create_refresh_token(user_id=user.id, tenant_id=tenant_id, settings=settings),
+        accessToken=create_access_token(
+            user_id=user.id, tenant_id=tenant_id, settings=settings),
+        refreshToken=create_refresh_token(
+            user_id=user.id, tenant_id=tenant_id, settings=settings),
     )
     return AuthResponse(user=UserResponse.model_validate(user, from_attributes=True), tokens=tokens)
 
@@ -108,13 +116,14 @@ async def resolve_tenant_by_email(
         select(User, Tenant)
         .join(Tenant, User.tenant_id == Tenant.id)
         .where(User.email == email)
-        .where(User.is_active == True)
+        .where(User.is_active)
     )
     user_tenant = result.first()
-    
+
     if user_tenant is None:
-        raise HTTPException(status_code=404, detail="No active account found with this email.")
-    
+        raise HTTPException(
+            status_code=404, detail="No active account found with this email.")
+
     user, tenant = user_tenant
     return {
         "tenantId": str(tenant.id),
@@ -153,11 +162,14 @@ async def refresh(
 
     user = (await session.execute(select(User).where(User.id == user_id))).scalar_one_or_none()
     if user is None or not user.is_active:
-        raise HTTPException(status_code=401, detail="User inactive or not found.")
+        raise HTTPException(
+            status_code=401, detail="User inactive or not found.")
 
     return TokenPairResponse(
-        accessToken=create_access_token(user_id=user.id, tenant_id=tenant_id, settings=settings),
-        refreshToken=create_refresh_token(user_id=user.id, tenant_id=tenant_id, settings=settings),
+        accessToken=create_access_token(
+            user_id=user.id, tenant_id=tenant_id, settings=settings),
+        refreshToken=create_refresh_token(
+            user_id=user.id, tenant_id=tenant_id, settings=settings),
     )
 
 
@@ -199,7 +211,8 @@ async def change_password(
 
     # Extract token from Authorization header
     if not authorization or not authorization.startswith("Bearer "):
-        raise HTTPException(status_code=401, detail="Missing or invalid Authorization header.")
+        raise HTTPException(
+            status_code=401, detail="Missing or invalid Authorization header.")
 
     token = authorization[7:]  # Remove "Bearer " prefix
     user_id = _get_current_user_id(token, settings, tenant_id)
@@ -208,11 +221,13 @@ async def change_password(
     result = await session.execute(select(User).where(User.id == user_id))
     user = result.scalar_one_or_none()
     if user is None or not user.is_active:
-        raise HTTPException(status_code=401, detail="User not found or inactive.")
+        raise HTTPException(
+            status_code=401, detail="User not found or inactive.")
 
     # Verify current password
     if not verify_password(request.currentPassword, user.password_hash):
-        raise HTTPException(status_code=400, detail="Current password is incorrect.")
+        raise HTTPException(
+            status_code=400, detail="Current password is incorrect.")
 
     # Update password
     user.password_hash = hash_password(request.newPassword)
@@ -230,7 +245,8 @@ async def get_user_settings(
 ) -> UserSettingsResponse:
     """Get current user's settings."""
     if not authorization or not authorization.startswith("Bearer "):
-        raise HTTPException(status_code=401, detail="Missing or invalid Authorization header.")
+        raise HTTPException(
+            status_code=401, detail="Missing or invalid Authorization header.")
 
     token = authorization[7:]
     user_id = _get_current_user_id(token, settings, tenant_id)
@@ -238,7 +254,8 @@ async def get_user_settings(
     result = await session.execute(select(User).where(User.id == user_id))
     user = result.scalar_one_or_none()
     if user is None or not user.is_active:
-        raise HTTPException(status_code=401, detail="User not found or inactive.")
+        raise HTTPException(
+            status_code=401, detail="User not found or inactive.")
 
     # Return default settings for now - can be extended to store in DB
     return UserSettingsResponse(
@@ -259,7 +276,8 @@ async def update_user_settings(
 ) -> UserSettingsResponse:
     """Update current user's settings."""
     if not authorization or not authorization.startswith("Bearer "):
-        raise HTTPException(status_code=401, detail="Missing or invalid Authorization header.")
+        raise HTTPException(
+            status_code=401, detail="Missing or invalid Authorization header.")
 
     token = authorization[7:]
     user_id = _get_current_user_id(token, settings, tenant_id)
@@ -267,7 +285,8 @@ async def update_user_settings(
     result = await session.execute(select(User).where(User.id == user_id))
     user = result.scalar_one_or_none()
     if user is None or not user.is_active:
-        raise HTTPException(status_code=401, detail="User not found or inactive.")
+        raise HTTPException(
+            status_code=401, detail="User not found or inactive.")
 
     # For now, settings are returned as defaults - can be extended to store in DB
     # In production, you might want to store these in a separate user_settings table
@@ -292,7 +311,8 @@ async def get_app_config(
 ) -> AppConfigResponse:
     """Get application configuration for the current tenant."""
     if not authorization or not authorization.startswith("Bearer "):
-        raise HTTPException(status_code=401, detail="Missing or invalid Authorization header.")
+        raise HTTPException(
+            status_code=401, detail="Missing or invalid Authorization header.")
 
     token = authorization[7:]
     user_id = _get_current_user_id(token, settings, tenant_id)
@@ -300,7 +320,8 @@ async def get_app_config(
     result = await session.execute(select(User).where(User.id == user_id))
     user = result.scalar_one_or_none()
     if user is None or not user.is_active:
-        raise HTTPException(status_code=401, detail="User not found or inactive.")
+        raise HTTPException(
+            status_code=401, detail="User not found or inactive.")
 
     # Return default app config - can be extended to store per-tenant settings
     return AppConfigResponse(
@@ -322,7 +343,8 @@ async def update_app_config(
 ) -> AppConfigResponse:
     """Update application configuration for the current tenant."""
     if not authorization or not authorization.startswith("Bearer "):
-        raise HTTPException(status_code=401, detail="Missing or invalid Authorization header.")
+        raise HTTPException(
+            status_code=401, detail="Missing or invalid Authorization header.")
 
     token = authorization[7:]
     user_id = _get_current_user_id(token, settings, tenant_id)
@@ -330,7 +352,8 @@ async def update_app_config(
     result = await session.execute(select(User).where(User.id == user_id))
     user = result.scalar_one_or_none()
     if user is None or not user.is_active:
-        raise HTTPException(status_code=401, detail="User not found or inactive.")
+        raise HTTPException(
+            status_code=401, detail="User not found or inactive.")
 
     # Validate STT provider
     valid_stt_providers = ["openai", "sarvam"]

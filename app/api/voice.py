@@ -1,5 +1,5 @@
 from __future__ import annotations
-from starlette.websockets import WebSocketDisconnect
+from starlette.websockets import WebSocket, WebSocketDisconnect
 import json
 
 import logging
@@ -126,7 +126,8 @@ async def voice_query(
     else:
         conversation = await doc_repo.get_conversation(conversationId)
         if conversation is None:
-            raise HTTPException(status_code=404, detail="Conversation not found.")
+            raise HTTPException(
+                status_code=404, detail="Conversation not found.")
         if conversation.document_id != documentId:
             raise HTTPException(
                 status_code=400, detail="Conversation does not belong to document.")
@@ -252,7 +253,8 @@ async def voice_query_with_tts(
     else:
         conversation = await doc_repo.get_conversation(conversationId)
         if conversation is None:
-            raise HTTPException(status_code=404, detail="Conversation not found.")
+            raise HTTPException(
+                status_code=404, detail="Conversation not found.")
         if conversation.document_id != documentId:
             raise HTTPException(
                 status_code=400, detail="Conversation does not belong to document.")
@@ -351,7 +353,6 @@ async def voice_websocket(websocket: WebSocket):
     4. Client can request TTS by sending {"type": "tts", "text": "...", "voice": "alloy"}
     5. Server streams TTS audio chunks back as binary
     """
-    from fastapi import WebSocket
     from starlette.websockets import WebSocketState
 
     await websocket.accept()

@@ -5,7 +5,7 @@ import json
 import uuid
 from pathlib import Path
 
-from fastapi import APIRouter, BackgroundTasks, Depends, File, HTTPException, UploadFile, WebSocket, WebSocketDisconnect
+from fastapi import APIRouter, Depends, File, HTTPException, UploadFile, WebSocket, WebSocketDisconnect
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 from starlette.websockets import WebSocketState
@@ -93,9 +93,7 @@ async def upload_document(
 async def _process_document_background(document_id: str, file_path: str) -> None:
     """Process document in background with timeout and error handling."""
     import logging
-    from sqlalchemy import select
     from app.core.database import get_async_sessionmaker
-    from app.models.document import Document
 
     logger = logging.getLogger("voicepm.upload")
     sessionmaker_ = get_async_sessionmaker()
@@ -103,7 +101,7 @@ async def _process_document_background(document_id: str, file_path: str) -> None
     try:
         # Add timeout to prevent hanging indefinitely
         async with asyncio.timeout(1800):  # 30 minutes timeout
-            async with sessionmaker_() as session:
+            async with sessionmaker_() as _:
                 try:
                     # Run the synchronous process_document function in a thread pool
                     await asyncio.get_event_loop().run_in_executor(
