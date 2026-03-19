@@ -100,3 +100,9 @@ class MetricsSummary(BaseModel):
 class MetricsResponse(BaseModel):
     metrics: list[QueryMetricItem]
     summary: MetricsSummary
+
+
+class LlmRagResult(BaseModel):
+    answer: str
+    structuredOutput: StructuredOutput | None = None
+    citations: list[Citation] | None = None
