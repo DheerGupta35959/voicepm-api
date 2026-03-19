@@ -12,7 +12,7 @@ from alembic import op
 
 
 revision = "0004_query_metrics"
-down_revision = "0003_structured_outputs"
+down_revision = "0003"
 branch_labels = None
 depends_on = None
 
