@@ -4,7 +4,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from langchain_text_splitters import TokenTextSplitter
-from pypdf import PdfReader, PdfReadError
+from pypdf import PdfReader
 
 from app.core.config import Settings
 
