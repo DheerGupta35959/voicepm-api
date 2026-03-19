@@ -76,7 +76,7 @@ class Settings(BaseSettings):
                              description="Directory for uploaded documents.")
     max_upload_size_mb: int = Field(20, ge=1, le=200)
     allowed_extensions: set[str] = Field(
-        default_factory=lambda: {"pdf", "txt", "md"})
+        default_factory=lambda: {"pdf", "txt", "md", "docx"})
 
     chunk_size_tokens: int = Field(800, ge=100, le=4000)
     chunk_overlap_tokens: int = Field(100, ge=0, le=1000)

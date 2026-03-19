@@ -59,7 +59,7 @@ async def upload_document(
     ext = _safe_extension(file.filename)
     if ext not in settings.allowed_extensions:
         raise HTTPException(
-            status_code=400, detail="Unsupported file type. Allowed: PDF, TXT, MD.")
+            status_code=400, detail="Unsupported file type. Allowed: PDF, TXT, MD, DOCX.")
 
     repo = DocumentRepository(session)
     document = await repo.create_document(filename=file.filename or "uploaded")

@@ -1,12 +1,16 @@
 from __future__ import annotations
 
 import uuid
+from typing import TYPE_CHECKING
 
 from app.core.config import Settings
 from app.repositories.embedding_repo import EmbeddingRepository
 from app.services.embedding_service import EmbeddingService
 from app.services.llm_service import LlmService
 from app.schemas.response import Citation, LlmRagResult as LlmRagResultBase, StructuredOutput
+
+if TYPE_CHECKING:
+    from app.models.message import Message
 
 
 class RagService:
@@ -22,7 +26,13 @@ class RagService:
         self._embedding_repo = embedding_repo
         self._llm_service = llm_service
 
-    async def answer_question(self, document_id: uuid.UUID, question: str, document_filename: str | None = None) -> LlmRagResultBase:
+    async def answer_question(
+        self,
+        document_id: uuid.UUID,
+        question: str,
+        document_filename: str | None = None,
+        conversation_history: list[Message] | None = None,
+    ) -> LlmRagResultBase:
         has_chunks = await self._embedding_repo.has_chunks(document_id)
         if not has_chunks:
             return LlmRagResultBase(
@@ -41,7 +51,11 @@ class RagService:
         )
         context = "\n\n---\n\n".join(chunk.content for chunk in chunks)
         prompt = self._build_prompt(
-            context=context, question=question, document_filename=document_filename)
+            context=context,
+            question=question,
+            document_filename=document_filename,
+            conversation_history=conversation_history,
+        )
         result = await self._llm_service.generate(prompt)
 
         # Build citations from retrieved chunks
@@ -125,14 +139,31 @@ class RagService:
             citations=citations,
         )
 
-    def _build_prompt(self, context: str, question: str, document_filename: str | None) -> str:
+    def _build_prompt(
+        self,
+        context: str,
+        question: str,
+        document_filename: str | None,
+        conversation_history: list[Message] | None = None,
+    ) -> str:
         doc_line = f"Document filename: {document_filename}" if document_filename else "Document filename: (unknown)"
+
+        history_section = ""
+        if conversation_history:
+            history_lines = []
+            for m in conversation_history:
+                role_label = "User" if m.role == "user" else "Assistant"
+                history_lines.append(f"{role_label}: {m.content}")
+            if history_lines:
+                history_section = "\n\nConversation History:\n" + "\n".join(history_lines) + "\n"
+
         return (
             "You are an AI product assistant.\n\n"
             "Use ONLY the following context from the product documentation to answer the question.\n"
             "If the context does not contain the answer, say so explicitly. Do not invent names, features, or placeholders.\n\n"
             f"{doc_line}\n\n"
             f"Context:\n{context}\n\n"
+            f"{history_section}"
             f"Question:\n{question}\n\n"
             "Return a JSON object with this shape:\n"
             "{\n"

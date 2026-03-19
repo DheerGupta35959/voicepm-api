@@ -35,6 +35,11 @@ class DocumentProcessor:
             return "\n".join(parts).strip()
         if ext in {"txt", "md"}:
             return file_path.read_text(encoding="utf-8", errors="ignore").strip()
+        if ext == "docx":
+            from docx import Document
+            doc = Document(str(file_path))
+            parts = [para.text for para in doc.paragraphs if para.text.strip()]
+            return "\n".join(parts).strip()
         raise ValueError(f"Unsupported file extension: {ext}")
 
     def chunk_text(self, text: str) -> list[str]:

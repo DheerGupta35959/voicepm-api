@@ -92,6 +92,7 @@ async def transcribe(
 async def voice_query(
     audio: UploadFile = File(...),
     documentId: uuid.UUID = Form(...),
+    conversationId: uuid.UUID | None = Form(None),
     _perm=Depends(require_permission("voice", "execute")),
     session: AsyncSession = Depends(get_tenant_session),
     settings: Settings = Depends(get_settings),
@@ -119,6 +120,20 @@ async def voice_query(
             },
         )
 
+    # Handle conversation
+    if conversationId is None:
+        conversation = await doc_repo.create_conversation(document_id=documentId)
+    else:
+        conversation = await doc_repo.get_conversation(conversationId)
+        if conversation is None:
+            raise HTTPException(status_code=404, detail="Conversation not found.")
+        if conversation.document_id != documentId:
+            raise HTTPException(
+                status_code=400, detail="Conversation does not belong to document.")
+
+    # Fetch conversation history for context preservation
+    conversation_history = await doc_repo.list_messages(conversation.id)
+
     audio_bytes = await _read_limited(audio, settings.max_upload_size_bytes())
     filename = audio.filename or "audio"
     try:
@@ -128,6 +143,8 @@ async def voice_query(
             "Voice query transcription failed filename=%s content_type=%s", filename, audio.content_type)
         raise HTTPException(
             status_code=502, detail="Transcription failed. Check STT provider configuration.")
+
+    await doc_repo.add_message(conversation.id, role="user", content=transcription)
 
     embedding_repo = EmbeddingRepository(session)
     rag_service = RagService(
@@ -140,7 +157,11 @@ async def voice_query(
         document_id=documentId,
         question=transcription,
         document_filename=document.filename,
+        conversation_history=conversation_history,
     )
+
+    await doc_repo.add_message(conversation.id, role="assistant", content=result.answer)
+
     return VoiceQueryResponse(transcription=transcription, answer=result.answer)
 
 
@@ -193,6 +214,7 @@ async def voice_query_with_tts(
     audio: UploadFile = File(...),
     documentId: uuid.UUID = Form(...),
     voice: str | None = Form(None),
+    conversationId: uuid.UUID | None = Form(None),
     _perm=Depends(require_permission("voice", "execute")),
     session: AsyncSession = Depends(get_tenant_session),
     settings: Settings = Depends(get_settings),
@@ -224,6 +246,20 @@ async def voice_query_with_tts(
             },
         )
 
+    # Handle conversation
+    if conversationId is None:
+        conversation = await doc_repo.create_conversation(document_id=documentId)
+    else:
+        conversation = await doc_repo.get_conversation(conversationId)
+        if conversation is None:
+            raise HTTPException(status_code=404, detail="Conversation not found.")
+        if conversation.document_id != documentId:
+            raise HTTPException(
+                status_code=400, detail="Conversation does not belong to document.")
+
+    # Fetch conversation history for context preservation
+    conversation_history = await doc_repo.list_messages(conversation.id)
+
     audio_bytes = await _read_limited(audio, settings.max_upload_size_bytes())
     filename = audio.filename or "audio"
     try:
@@ -233,6 +269,8 @@ async def voice_query_with_tts(
             "Voice query transcription failed filename=%s content_type=%s", filename, audio.content_type)
         raise HTTPException(
             status_code=502, detail="Transcription failed. Check STT provider configuration.")
+
+    await doc_repo.add_message(conversation.id, role="user", content=transcription)
 
     embedding_repo = EmbeddingRepository(session)
     rag_service = RagService(
@@ -245,7 +283,10 @@ async def voice_query_with_tts(
         document_id=documentId,
         question=transcription,
         document_filename=document.filename,
+        conversation_history=conversation_history,
     )
+
+    await doc_repo.add_message(conversation.id, role="assistant", content=result.answer)
 
     # Pre-generate TTS audio for the response (stored temporarily for playback)
     valid_voices = {"alloy", "echo", "fable", "onyx", "nova", "shimmer"}

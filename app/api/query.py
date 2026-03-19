@@ -111,6 +111,9 @@ async def query_document(
             raise HTTPException(
                 status_code=400, detail="Conversation does not belong to document.")
 
+    # Fetch conversation history for context preservation (before adding new message)
+    conversation_history = await doc_repo.list_messages(conversation.id)
+
     await doc_repo.add_message(conversation.id, role="user", content=request.message)
 
     embedding_repo = EmbeddingRepository(session)
@@ -137,11 +140,12 @@ async def query_document(
             question=request.message,
         )
     else:
-        # Single document query (original behavior)
+        # Single document query (with conversation history for context)
         result = await rag_service.answer_question(
             document_id=request.documentId,
             question=request.message,
             document_filename=primary_document.filename,
+            conversation_history=conversation_history,
         )
 
     response_time_ms = int((time.time() - start_time) * 1000)
