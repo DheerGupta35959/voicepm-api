@@ -15,11 +15,15 @@ _pwd_context = CryptContext(schemes=[
 
 
 def hash_password(password: str) -> str:
-    return _pwd_context.hash(password)
+    # bcrypt has a 72-byte limit; truncate to avoid ValueError
+    truncated = password.encode("utf-8")[:72].decode("utf-8", errors="ignore")
+    return _pwd_context.hash(truncated)
 
 
 def verify_password(password: str, password_hash: str) -> bool:
-    return _pwd_context.verify(password, password_hash)
+    # bcrypt has a 72-byte limit; truncate to match hash_password
+    truncated = password.encode("utf-8")[:72].decode("utf-8", errors="ignore")
+    return _pwd_context.verify(truncated, password_hash)
 
 
 def _now() -> datetime:
