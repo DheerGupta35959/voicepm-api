@@ -90,47 +90,57 @@ async def register_with_tenant(
     """Register a new tenant with an admin user in a single call."""
     from app.core.rbac import ensure_default_roles_for_tenant
 
-    # Create tenant
-    tenant = Tenant(name=request.tenant_name.strip())
-    session.add(tenant)
     try:
+        # Create tenant
+        tenant = Tenant(name=request.tenant_name.strip())
+        session.add(tenant)
+        await session.flush()  # Validate without committing
+
+        await ensure_default_roles_for_tenant(session, tenant.id)
+
+        # Check if email already exists
+        email = _normalize_email(request.email)
+        result = await session.execute(select(User).where(User.email == email))
+        if result.scalar_one_or_none() is not None:
+            raise HTTPException(
+                status_code=409, detail="Email already registered.")
+
+        # Get admin role
+        role_row = await session.execute(select(Role).where(
+            Role.name == "admin",
+            Role.tenant_id == tenant.id
+        ))
+        role = role_row.scalar_one_or_none()
+        if role is None:
+            raise HTTPException(
+                status_code=500, detail="Default roles not initialized.")
+
+        # Create admin user
+        user = User(email=email, password_hash=hash_password(
+            request.password), is_active=True)
+        session.add(user)
+        await session.flush()  # Validate user creation
+
+        # Assign role
+        session.add(UserRole(user_id=user.id, role_id=role.id))
+        await session.flush()
+
+        # Commit everything together - single transaction
         await session.commit()
+        await session.refresh(tenant)
+        await session.refresh(user)
+
+    except HTTPException:
+        await session.rollback()
+        raise
     except IntegrityError:
         await session.rollback()
         raise HTTPException(
-            status_code=409, detail="Tenant name already exists.")
-    await session.refresh(tenant)
-    await ensure_default_roles_for_tenant(session, tenant.id)
-
-    # Create admin user (first user is always admin)
-    email = _normalize_email(request.email)
-    result = await session.execute(select(User).where(User.email == email))
-    if result.scalar_one_or_none() is not None:
-        raise HTTPException(
-            status_code=409, detail="Email already registered.")
-
-    role_row = await session.execute(select(Role).where(
-        Role.name == "admin",
-        Role.tenant_id == tenant.id
-    ))
-    role = role_row.scalar_one_or_none()
-    if role is None:
-        raise HTTPException(
-            status_code=500, detail="Default roles not initialized.")
-
-    user = User(email=email, password_hash=hash_password(
-        request.password), is_active=True)
-    session.add(user)
-    try:
-        await session.commit()
-    except IntegrityError:
+            status_code=409, detail="Tenant name already exists or email already registered.")
+    except Exception:
         await session.rollback()
         raise HTTPException(
-            status_code=409, detail="Email already registered.")
-    await session.refresh(user)
-
-    session.add(UserRole(user_id=user.id, role_id=role.id))
-    await session.commit()
+            status_code=500, detail="An unexpected error occurred during registration.")
 
     tokens = TokenPairResponse(
         accessToken=create_access_token(
