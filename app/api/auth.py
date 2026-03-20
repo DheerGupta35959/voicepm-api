@@ -90,22 +90,26 @@ async def register_with_tenant(
     """Register a new tenant with an admin user in a single call."""
     from app.core.rbac import ensure_default_roles_for_tenant
 
-    try:
-        # Create tenant
-        tenant = Tenant(name=request.tenant_name.strip())
-        session.add(tenant)
-        await session.flush()  # Validate without committing
+    email = _normalize_email(request.email)
+    tenant_name = request.tenant_name.strip()
 
+    if not tenant_name:
+        raise HTTPException(status_code=400, detail="Tenant name cannot be empty.")
+
+    if len(request.password) < 8:
+        raise HTTPException(status_code=400, detail="Password must be at least 8 characters.")
+
+    # Use explicit transaction for atomic operations
+    async with session.begin():
+        # Step 1: Create tenant
+        tenant = Tenant(name=tenant_name)
+        session.add(tenant)
+        await session.flush()  # Get tenant.id without committing
+
+        # Step 2: Create default roles for tenant
         await ensure_default_roles_for_tenant(session, tenant.id)
 
-        # Check if email already exists
-        email = _normalize_email(request.email)
-        result = await session.execute(select(User).where(User.email == email))
-        if result.scalar_one_or_none() is not None:
-            raise HTTPException(
-                status_code=409, detail="Email already registered.")
-
-        # Get admin role
+        # Step 3: Get admin role
         role_row = await session.execute(select(Role).where(
             Role.name == "admin",
             Role.tenant_id == tenant.id
@@ -113,35 +117,22 @@ async def register_with_tenant(
         role = role_row.scalar_one_or_none()
         if role is None:
             raise HTTPException(
-                status_code=500, detail="Default roles not initialized.")
+                status_code=500, detail="Failed to create admin role. Please try again.")
 
-        # Create admin user
-        user = User(email=email, password_hash=hash_password(
-            request.password), is_active=True)
+        # Step 4: Create admin user
+        user = User(
+            email=email,
+            password_hash=hash_password(request.password),
+            is_active=True,
+            tenant_id=tenant.id
+        )
         session.add(user)
         await session.flush()  # Validate user creation
 
-        # Assign role
+        # Step 5: Assign admin role to user
         session.add(UserRole(user_id=user.id, role_id=role.id))
-        await session.flush()
 
-        # Commit everything together - single transaction
-        await session.commit()
-        await session.refresh(tenant)
-        await session.refresh(user)
-
-    except HTTPException:
-        await session.rollback()
-        raise
-    except IntegrityError:
-        await session.rollback()
-        raise HTTPException(
-            status_code=409, detail="Tenant name already exists or email already registered.")
-    except Exception:
-        await session.rollback()
-        raise HTTPException(
-            status_code=500, detail="An unexpected error occurred during registration.")
-
+    # Transaction committed successfully at this point
     tokens = TokenPairResponse(
         accessToken=create_access_token(
             user_id=user.id, tenant_id=tenant.id, settings=settings),
