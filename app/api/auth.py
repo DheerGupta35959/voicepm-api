@@ -94,10 +94,12 @@ async def register_with_tenant(
     tenant_name = request.tenant_name.strip()
 
     if not tenant_name:
-        raise HTTPException(status_code=400, detail="Tenant name cannot be empty.")
+        raise HTTPException(
+            status_code=400, detail="Tenant name cannot be empty.")
 
     if len(request.password) < 8:
-        raise HTTPException(status_code=400, detail="Password must be at least 8 characters.")
+        raise HTTPException(
+            status_code=400, detail="Password must be at least 8 characters.")
 
     # Use explicit transaction for atomic operations
     async with session.begin():
@@ -107,7 +109,7 @@ async def register_with_tenant(
         await session.flush()  # Get tenant.id without committing
 
         # Step 2: Create default roles for tenant
-        await ensure_default_roles_for_tenant(session, tenant.id)
+        await ensure_default_roles_for_tenant(session, tenant.id, commit=False)
 
         # Step 3: Get admin role
         role_row = await session.execute(select(Role).where(

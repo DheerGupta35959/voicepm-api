@@ -111,18 +111,20 @@ def _parse_permission(name: str) -> tuple[str, str] | None:
     return obj, act
 
 
-async def seed_global_permissions(session: AsyncSession) -> None:
+async def seed_global_permissions(session: AsyncSession, commit: bool = True) -> None:
     result = await session.execute(select(Permission.name))
     existing = set(result.scalars().all())
     missing = [name for name in BASE_PERMISSIONS if name not in existing]
     if not missing:
         return
     session.add_all([Permission(name=name) for name in missing])
-    await session.commit()
+    await session.flush()
+    if commit:
+        await session.commit()
 
 
-async def ensure_default_roles_for_tenant(session: AsyncSession, tenant_id: uuid.UUID) -> None:
-    await seed_global_permissions(session)
+async def ensure_default_roles_for_tenant(session: AsyncSession, tenant_id: uuid.UUID, commit: bool = True) -> None:
+    await seed_global_permissions(session, commit=False)
 
     result = await session.execute(select(Role).where(Role.tenant_id == tenant_id))
     existing = {r.name: r for r in result.scalars().all()}
@@ -137,7 +139,9 @@ async def ensure_default_roles_for_tenant(session: AsyncSession, tenant_id: uuid
         member_role = Role(tenant_id=tenant_id, name="member")
         session.add(member_role)
 
-    await session.commit()
+    await session.flush()
+    if commit:
+        await session.commit()
     await session.refresh(admin_role)
     await session.refresh(member_role)
 
@@ -160,7 +164,8 @@ async def ensure_default_roles_for_tenant(session: AsyncSession, tenant_id: uuid
             return
         session.add_all(
             [RolePermission(role_id=role.id, permission_id=pid) for pid in to_add])
-        await session.commit()
+        if commit:
+            await session.commit()
 
     await _attach(admin_role, admin_perm_ids)
     await _attach(member_role, member_perm_ids)
