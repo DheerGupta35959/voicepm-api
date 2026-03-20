@@ -4,26 +4,22 @@ import uuid
 from datetime import datetime, timedelta, timezone
 from typing import Any
 
+import bcrypt
 from jose import JWTError, jwt
-from passlib.context import CryptContext
 
 from app.core.config import Settings
 
 
-_pwd_context = CryptContext(schemes=[
-                            "bcrypt"], deprecated="auto", bcrypt__rounds=12, bcrypt__truncate_error=False)
-
-
 def hash_password(password: str) -> str:
     # bcrypt has a 72-byte limit; truncate to avoid ValueError
-    truncated = password.encode("utf-8")[:72].decode("utf-8", errors="ignore")
-    return _pwd_context.hash(truncated)
+    password_bytes = password.encode("utf-8")[:72]
+    return bcrypt.hashpw(password_bytes, bcrypt.gensalt()).decode("utf-8")
 
 
 def verify_password(password: str, password_hash: str) -> bool:
     # bcrypt has a 72-byte limit; truncate to match hash_password
-    truncated = password.encode("utf-8")[:72].decode("utf-8", errors="ignore")
-    return _pwd_context.verify(truncated, password_hash)
+    password_bytes = password.encode("utf-8")[:72]
+    return bcrypt.checkpw(password_bytes, password_hash.encode("utf-8"))
 
 
 def _now() -> datetime:
