@@ -27,6 +27,7 @@ from app.api.voice import router as voice_router
 from app.core.config import get_settings
 from app.core.database import get_async_sessionmaker, init_db
 from app.core.logging import configure_logging, register_observability
+from app.core.middleware import TenantMiddleware
 from app.models.document import Document
 
 
@@ -144,6 +145,9 @@ def create_app() -> FastAPI:
         allow_headers=["*"],
         expose_headers=["*"],
     )
+
+    # Add tenant middleware (must be after CORS)
+    app.add_middleware(TenantMiddleware)
 
     # Add exception handler to ensure CORS headers are present even on errors
     @app.exception_handler(Exception)

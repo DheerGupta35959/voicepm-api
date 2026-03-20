@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import uuid
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, Header, HTTPException
 from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -29,10 +29,43 @@ def _normalize_email(email: str) -> str:
     return email.strip().lower()
 
 
+async def _require_tenant_for_auth(
+    x_tenant_id: str | None = Header(default=None, alias="X-Tenant-ID"),
+    session: AsyncSession = Depends(get_db_session),
+) -> uuid.UUID:
+    """
+    Require tenant ID for public auth endpoints (login/register).
+
+    This helper supports two modes:
+    1. If X-Tenant-ID header is provided, use it directly
+    2. Otherwise, return 401 prompting frontend to resolve tenant first
+
+    The recommended flow is:
+    - Frontend calls /auth/tenant-resolve with email to get tenant info
+    - Frontend stores tenant ID and uses it in X-Tenant-ID header for login/register
+
+    This maintains backward compatibility while making tenant resolution explicit.
+    """
+    if x_tenant_id:
+        try:
+            return uuid.UUID(x_tenant_id)
+        except ValueError:
+            raise HTTPException(
+                status_code=400, detail="Invalid X-Tenant-ID header.")
+
+    # No header provided - this is now a client error since we expect
+    # frontend to resolve tenant first via /auth/tenant-resolve
+    raise HTTPException(
+        status_code=400,
+        detail="Tenant ID required. Use /auth/tenant-resolve to get tenant ID for this email, "
+        "then include X-Tenant-ID header in your request."
+    )
+
+
 @router.post("/register", response_model=AuthResponse)
 async def register(
     request: RegisterRequest,
-    tenant_id: uuid.UUID = Depends(require_tenant_id),
+    tenant_id: uuid.UUID = Depends(_require_tenant_for_auth),
     session: AsyncSession = Depends(get_tenant_session),
     settings: Settings = Depends(get_settings),
 ) -> AuthResponse:
@@ -147,20 +180,31 @@ async def register_with_tenant(
 @router.post("/login", response_model=AuthResponse)
 async def login(
     request: LoginRequest,
-    tenant_id: uuid.UUID = Depends(require_tenant_id),
-    session: AsyncSession = Depends(get_tenant_session),
+    session: AsyncSession = Depends(get_db_session),
     settings: Settings = Depends(get_settings),
 ) -> AuthResponse:
-    tenant = (await session.execute(select(Tenant).where(Tenant.id == tenant_id))).scalar_one_or_none()
-    if tenant is None:
-        raise HTTPException(status_code=404, detail="Tenant not found.")
+    """
+    Login with email and password.
+
+    The backend authenticates the user and returns a JWT with the tenantId embedded.
+    Subsequent requests extract tenantId from the JWT via middleware.
+    """
     email = _normalize_email(request.email)
+
+    # Find user by email
     result = await session.execute(select(User).where(User.email == email))
     user = result.scalar_one_or_none()
+
+    # Check user exists and is active
     if user is None or not user.is_active:
         raise HTTPException(status_code=401, detail="Invalid credentials.")
+
+    # Verify password
     if not verify_password(request.password, user.password_hash):
         raise HTTPException(status_code=401, detail="Invalid credentials.")
+
+    # Get tenant_id from user's account
+    tenant_id = user.tenant_id
 
     tokens = TokenPairResponse(
         accessToken=create_access_token(
@@ -168,7 +212,15 @@ async def login(
         refreshToken=create_refresh_token(
             user_id=user.id, tenant_id=tenant_id, settings=settings),
     )
-    return AuthResponse(user=UserResponse.model_validate(user, from_attributes=True), tokens=tokens, tenantId=tenant_id)
+
+    # Get tenant name for response
+    tenant = (await session.execute(select(Tenant).where(Tenant.id == tenant_id))).scalar_one_or_none()
+
+    return AuthResponse(
+        user=UserResponse.model_validate(user, from_attributes=True),
+        tokens=tokens,
+        tenantId=tenant_id
+    )
 
 
 @router.get("/tenant-resolve")
@@ -201,13 +253,14 @@ async def resolve_tenant_by_email(
 @router.post("/refresh", response_model=TokenPairResponse)
 async def refresh(
     request: RefreshRequest,
-    tenant_id: uuid.UUID = Depends(require_tenant_id),
-    session: AsyncSession = Depends(get_tenant_session),
+    session: AsyncSession = Depends(get_db_session),
     settings: Settings = Depends(get_settings),
 ) -> TokenPairResponse:
-    tenant = (await session.execute(select(Tenant).where(Tenant.id == tenant_id))).scalar_one_or_none()
-    if tenant is None:
-        raise HTTPException(status_code=404, detail="Tenant not found.")
+    """
+    Refresh access token using refresh token.
+
+    Tenant is extracted from the refresh token itself, not from headers.
+    """
     try:
         payload = decode_token(request.refreshToken, settings)
     except ValueError:
@@ -218,13 +271,14 @@ async def refresh(
         raise HTTPException(status_code=401, detail="Invalid token type.")
 
     try:
-        token_tenant_id = uuid.UUID(str(payload.get("tid")))
+        tenant_id = uuid.UUID(str(payload.get("tid")))
         user_id = uuid.UUID(str(payload.get("sub")))
     except Exception:
         raise HTTPException(status_code=401, detail="Invalid token.")
 
-    if token_tenant_id != tenant_id:
-        raise HTTPException(status_code=401, detail="Tenant mismatch.")
+    tenant = (await session.execute(select(Tenant).where(Tenant.id == tenant_id))).scalar_one_or_none()
+    if tenant is None:
+        raise HTTPException(status_code=404, detail="Tenant not found.")
 
     user = (await session.execute(select(User).where(User.id == user_id))).scalar_one_or_none()
     if user is None or not user.is_active:
@@ -240,7 +294,13 @@ async def refresh(
 
 
 def _get_current_user_id(token: str, settings: Settings, tenant_id: uuid.UUID) -> uuid.UUID:
-    """Helper to extract user ID from token and validate tenant."""
+    """
+    Helper to extract user ID from token and validate tenant.
+
+    Note: tenant_id is validated against token's tid claim for security.
+    This check may be redundant when called after middleware has set context,
+    but provides defense in depth.
+    """
     try:
         payload = decode_token(token, settings)
     except ValueError:
@@ -271,11 +331,6 @@ async def change_password(
     settings: Settings = Depends(get_settings),
 ) -> ChangePasswordResponse:
     """Change user password. Requires current password verification."""
-    tenant = (await session.execute(select(Tenant).where(Tenant.id == tenant_id))).scalar_one_or_none()
-    if tenant is None:
-        raise HTTPException(status_code=404, detail="Tenant not found.")
-
-    # Extract token from Authorization header
     if not authorization or not authorization.startswith("Bearer "):
         raise HTTPException(
             status_code=401, detail="Missing or invalid Authorization header.")
