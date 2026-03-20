@@ -94,6 +94,33 @@ class Settings(BaseSettings):
 
     request_timeout_seconds: float = Field(30.0, ge=1.0, le=300.0)
 
+    # Logging Configuration
+    log_level: Literal["DEBUG", "INFO", "WARN", "ERROR"] = Field(
+        "INFO", description="Application log level.")
+    log_middleware_enabled: bool = Field(
+        True, description="Enable comprehensive HTTP request/response logging middleware.")
+    log_middleware_log_body: bool = Field(
+        False, description="Log request/response body content (may contain sensitive data).")
+    log_middleware_log_headers: bool = Field(
+        True, description="Log request/response headers.")
+    log_middleware_max_body_size: int = Field(
+        10240, description="Maximum body size to log in bytes (default 10KB).")
+    log_middleware_exclude_paths: list[str] = Field(
+        default_factory=lambda: ["/health", "/healthz", "/ready", "/metrics"],
+        description="Paths to exclude from request logging.")
+
+    # Graylog Configuration
+    graylog_enabled: bool = Field(
+        False, description="Enable Graylog/GELF logging.")
+    graylog_host: str = Field(
+        "localhost", description="Graylog server hostname or IP.")
+    graylog_port: int = Field(
+        12201, description="Graylog GELF UDP port.")
+    graylog_facility: str = Field(
+        "voicepm", description="Graylog facility name for log filtering.")
+    graylog_timeout_seconds: float = Field(
+        5.0, description="Graylog connection timeout in seconds.")
+
     @model_validator(mode="after")
     def _validate_secrets(self) -> "Settings":
         if self.environment == "production" and self.jwt_secret_key == "dev-secret":
