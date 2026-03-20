@@ -105,6 +105,7 @@ def get_sync_engine() -> Engine:
         settings.database_url_sync,
         pool_pre_ping=True,
         future=True,
+        connect_args={"client_encoding": "UTF8"},
     )
     return _sync_engine
 
