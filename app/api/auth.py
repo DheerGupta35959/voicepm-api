@@ -49,7 +49,10 @@ async def register(
 
     user_count = await session.scalar(select(func.count(User.id)))
     role_name = "admin" if (user_count or 0) == 0 else "member"
-    role_row = await session.execute(select(Role).where(Role.name == role_name))
+    role_row = await session.execute(select(Role).where(
+        Role.name == role_name,
+        Role.tenant_id == tenant_id
+    ))
     role = role_row.scalar_one_or_none()
     if role is None:
         raise HTTPException(
@@ -106,7 +109,10 @@ async def register_with_tenant(
         raise HTTPException(
             status_code=409, detail="Email already registered.")
 
-    role_row = await session.execute(select(Role).where(Role.name == "admin"))
+    role_row = await session.execute(select(Role).where(
+        Role.name == "admin",
+        Role.tenant_id == tenant.id
+    ))
     role = role_row.scalar_one_or_none()
     if role is None:
         raise HTTPException(
