@@ -12,6 +12,7 @@ from sqlalchemy.orm import Mapped, mapped_column, relationship
 from sqlalchemy.types import TypeDecorator
 
 from app.core.database import Base, TenantScopedMixin
+from app.models.document_note import DocumentNote
 
 
 class JSONTextList(TypeDecorator):
@@ -91,6 +92,11 @@ class Document(Base, TenantScopedMixin):
         lazy="selectin",
     )
     query_metrics: Mapped[list["QueryMetric"]] = relationship(
+        back_populates="document",
+        cascade="all, delete-orphan",
+        lazy="selectin",
+    )
+    notes: Mapped[list["DocumentNote"]] = relationship(
         back_populates="document",
         cascade="all, delete-orphan",
         lazy="selectin",

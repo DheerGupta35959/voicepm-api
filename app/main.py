@@ -17,6 +17,7 @@ from fastapi.responses import JSONResponse
 from sqlalchemy import select
 
 from app.api.auth import router as auth_router
+from app.api.document_notes import router as document_notes_router
 from app.api.health import router as health_router
 from app.api.query import router as query_router
 from app.api.rbac_admin import router as rbac_router
@@ -169,6 +170,7 @@ def create_app() -> FastAPI:
     app.include_router(health_router)
     app.include_router(rbac_router)
     app.include_router(tenants_router)
+    app.include_router(document_notes_router)
     app.include_router(upload_router)
     app.include_router(query_router)
     app.include_router(voice_router)
