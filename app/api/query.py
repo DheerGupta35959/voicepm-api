@@ -226,6 +226,103 @@ async def list_conversations(
     )
 
 
+@router.get("/conversations/{conversationId}/export")
+async def export_conversation(
+    conversationId: uuid.UUID,
+    format: str = "json",
+    session: AsyncSession = Depends(get_tenant_session),
+    _perm=Depends(require_permission("query", "execute")),
+):
+    """
+    Export a conversation in the specified format.
+    Supported formats: json, txt, markdown
+    """
+    if format not in {"json", "txt", "markdown"}:
+        raise HTTPException(
+            status_code=400,
+            detail="Invalid format. Supported formats: json, txt, markdown"
+        )
+
+    doc_repo = DocumentRepository(session)
+    conversation = await doc_repo.get_conversation(conversationId)
+    if conversation is None:
+        raise HTTPException(status_code=404, detail="Conversation not found.")
+
+    messages = await doc_repo.list_messages(conversationId)
+
+    # Get document name
+    document = await doc_repo.get_document(conversation.document_id)
+    document_name = document.filename if document else f"Document {str(conversation.document_id)[:8]}"
+
+    filename = f"conversation-{str(conversationId)[:8]}.{format}"
+
+    if format == "json":
+        import json
+        export_data = {
+            "conversation_id": str(conversationId),
+            "document_name": document_name,
+            "created_at": conversation.created_at.isoformat(),
+            "messages": [
+                {
+                    "role": msg.role,
+                    "content": msg.content,
+                    "timestamp": msg.created_at.isoformat()
+                }
+                for msg in messages
+            ]
+        }
+        content = json.dumps(export_data, indent=2, ensure_ascii=False)
+        media_type = "application/json"
+
+    elif format == "txt":
+        lines = [
+            f"Conversation Export",
+            f"==================",
+            f"Document: {document_name}",
+            f"Exported: {datetime.now(timezone.utc).isoformat()}",
+            f"",
+            "=" * 50,
+            ""
+        ]
+        for msg in messages:
+            role_label = "User" if msg.role == "user" else "Assistant"
+            lines.append(
+                f"[{msg.created_at.strftime('%Y-%m-%d %H:%M:%S')}] {role_label}:")
+            lines.append(msg.content)
+            lines.append("")
+        content = "\n".join(lines)
+        media_type = "text/plain; charset=utf-8"
+
+    else:  # markdown
+        lines = [
+            f"# Conversation Export\n",
+            f"**Document:** {document_name}\n",
+            f"**Exported:** {datetime.now(timezone.utc).strftime('%Y-%m-%d %H:%M:%S')} UTC\n",
+            f"---\n"
+        ]
+        for msg in messages:
+            role_label = "User" if msg.role == "user" else "Assistant"
+            role_icon = "👤" if msg.role == "user" else "🤖"
+            lines.append(f"### {role_icon} {role_label} \n")
+            lines.append(
+                f"*[{msg.created_at.strftime('%Y-%m-%d %H:%M:%S')} UTC]*\n")
+            lines.append(f"\n{msg.content}\n")
+        content = "\n".join(lines)
+        media_type = "text/markdown; charset=utf-8"
+
+    from fastapi.responses import StreamingResponse
+    from io import BytesIO
+
+    return StreamingResponse(
+        iter([content.encode("utf-8")]),
+        media_type=media_type,
+        headers={
+            "Content-Disposition": f"attachment; filename={filename}",
+            "Cache-Control": "no-cache",
+        }
+    )
+
+
 @router.post("/query/{conversation_id}/feedback")
 async def submit_feedback(
     conversation_id: uuid.UUID,
