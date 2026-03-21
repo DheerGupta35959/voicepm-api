@@ -64,3 +64,54 @@ async def test_voice_query_endpoint(client, db_session, monkeypatch):
     body = resp.json()
     assert body["transcription"] == "What is in the doc?"
     assert body["answer"] == "voice-answer"
+
+
+@pytest.mark.asyncio
+async def test_empty_audio_returns_400(client, monkeypatch):
+    """Test that empty audio files return a proper 400 error with user-friendly message."""
+    from app.services.voice_service import VoiceService, EmptyAudioError
+
+    async def fake_transcribe_empty(self: VoiceService, audio_bytes: bytes, filename: str, content_type: str | None) -> str:
+        if not audio_bytes:
+            raise EmptyAudioError(
+                "No audio data provided. Please ensure your microphone is recording and try again."
+            )
+        return "transcribed"
+
+    monkeypatch.setattr(VoiceService, "transcribe_audio", fake_transcribe_empty)
+
+    resp = await client.post(
+        "/api/voice/transcribe",
+        files={"audio": ("empty.wav", b"", "audio/wav")},
+    )
+    assert resp.status_code == 400, resp.text
+    body = resp.json()
+    assert body["detail"]["error"] == "empty_audio"
+    assert "microphone" in body["detail"]["message"].lower()
+    # Ensure no internal details are exposed to user
+    assert "api" not in body["detail"]["message"].lower()
+    assert "key" not in body["detail"]["message"].lower()
+
+
+@pytest.mark.asyncio
+async def test_empty_audio_logs_warning(client, monkeypatch, caplog):
+    """Test that empty audio incidents are properly logged."""
+    import logging
+    from app.services.voice_service import VoiceService, EmptyAudioError
+
+    async def fake_transcribe_empty(self: VoiceService, audio_bytes: bytes, filename: str, content_type: str | None) -> str:
+        if not audio_bytes:
+            raise EmptyAudioError(
+                "No audio data provided. Please ensure your microphone is recording and try again."
+            )
+        return "transcribed"
+
+    monkeypatch.setattr(VoiceService, "transcribe_audio", fake_transcribe_empty)
+
+    resp = await client.post(
+        "/api/voice/transcribe",
+        files={"audio": ("empty.wav", b"", "audio/wav")},
+    )
+    assert resp.status_code == 400
+    # Check that a warning was logged
+    assert any("Empty audio received" in record.message for record in caplog.records if record.levelno == logging.WARNING)

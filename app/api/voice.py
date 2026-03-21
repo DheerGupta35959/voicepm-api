@@ -18,7 +18,7 @@ from app.repositories.embedding_repo import EmbeddingRepository
 from app.services.embedding_service import EmbeddingService
 from app.services.llm_service import LlmService
 from app.services.rag_service import RagService
-from app.services.voice_service import VoiceService
+from app.services.voice_service import VoiceService, EmptyAudioError
 
 
 router = APIRouter(prefix="/api/voice", tags=["voice"])
@@ -80,6 +80,15 @@ async def transcribe(
     filename = audio.filename or "audio"
     try:
         text = await voice_service.transcribe_audio(audio_bytes, filename=filename, content_type=audio.content_type)
+    except EmptyAudioError as e:
+        logger.warning("Empty audio received: filename=%s, content_type=%s", filename, audio.content_type)
+        raise HTTPException(
+            status_code=400,
+            detail={
+                "error": "empty_audio",
+                "message": str(e),
+            }
+        )
     except Exception:
         logger.exception(
             "Voice transcription failed filename=%s content_type=%s", filename, audio.content_type)
@@ -139,6 +148,15 @@ async def voice_query(
     filename = audio.filename or "audio"
     try:
         transcription = await voice_service.transcribe_audio(audio_bytes, filename=filename, content_type=audio.content_type)
+    except EmptyAudioError as e:
+        logger.warning("Empty audio received in voice query: filename=%s, content_type=%s", filename, audio.content_type)
+        raise HTTPException(
+            status_code=400,
+            detail={
+                "error": "empty_audio",
+                "message": str(e),
+            }
+        )
     except Exception:
         logger.exception(
             "Voice query transcription failed filename=%s content_type=%s", filename, audio.content_type)
@@ -266,6 +284,15 @@ async def voice_query_with_tts(
     filename = audio.filename or "audio"
     try:
         transcription = await voice_service.transcribe_audio(audio_bytes, filename=filename, content_type=audio.content_type)
+    except EmptyAudioError as e:
+        logger.warning("Empty audio received in voice query with TTS: filename=%s, content_type=%s", filename, audio.content_type)
+        raise HTTPException(
+            status_code=400,
+            detail={
+                "error": "empty_audio",
+                "message": str(e),
+            }
+        )
     except Exception:
         logger.exception(
             "Voice query transcription failed filename=%s content_type=%s", filename, audio.content_type)
@@ -380,7 +407,16 @@ async def voice_websocket(websocket: WebSocket):
                     if msg_type == "done":
                         # Process accumulated audio
                         if len(audio_buffer) == 0:
-                            await websocket.send_json({"error": "No audio data received"})
+                            logger.warning(
+                                "WebSocket received empty audio buffer from client. "
+                                "documentId=%s, client may have sent empty recording.",
+                                data.get("documentId")
+                            )
+                            await websocket.send_json({
+                                "type": "error",
+                                "error": "empty_audio",
+                                "message": "No audio data was received. Please try recording again."
+                            })
                             continue
 
                         # Get document ID if provided
@@ -409,6 +445,17 @@ async def voice_websocket(websocket: WebSocket):
                                 "type": "transcription",
                                 "text": transcription or "[No speech detected]",
                                 "documentId": document_id
+                            })
+                        except EmptyAudioError as e:
+                            logger.warning(
+                                "WebSocket transcription failed - empty audio: "
+                                "documentId=%s, audio_size=%d bytes",
+                                document_id, len(audio_buffer)
+                            )
+                            await websocket.send_json({
+                                "type": "error",
+                                "error": "empty_audio",
+                                "message": str(e),
                             })
                         except Exception as e:
                             logger.exception("WebSocket transcription failed")

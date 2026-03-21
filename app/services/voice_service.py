@@ -13,6 +13,11 @@ from app.core.config import Settings
 logger = logging.getLogger(__name__)
 
 
+class EmptyAudioError(Exception):
+    """Raised when no audio data is provided for transcription."""
+    pass
+
+
 class VoiceService:
     def __init__(self, settings: Settings) -> None:
         self._settings = settings
@@ -58,7 +63,21 @@ class VoiceService:
 
     async def transcribe_audio(self, audio_bytes: bytes, filename: str, content_type: str | None) -> str:
         if not audio_bytes:
-            return ""
+            logger.warning(
+                "Empty audio file received for transcription. "
+                "filename=%s, content_type=%s, bytes_received=0",
+                filename, content_type
+            )
+            raise EmptyAudioError(
+                "No audio data provided. Please ensure your microphone is recording and try again."
+            )
+
+        audio_size = len(audio_bytes)
+        logger.debug(
+            "Processing audio for transcription. "
+            "filename=%s, content_type=%s, bytes_received=%d",
+            filename, content_type, audio_size
+        )
 
         if self._settings.stt_provider == "sarvam":
             return await self._transcribe_with_sarvam(audio_bytes, filename=filename, content_type=content_type)
