@@ -25,6 +25,10 @@ from app.api.structured_outputs import router as structured_outputs_router
 from app.api.tenants import router as tenants_router
 from app.api.upload import router as upload_router
 from app.api.voice import router as voice_router
+# Team collaboration routers
+from app.api.projects import router as projects_router
+from app.api.sharing import router as sharing_router
+from app.api.annotations import router as annotations_router
 from app.core.config import get_settings
 from app.core.database import get_async_sessionmaker, init_db
 from app.core.logging import configure_logging, register_observability, register_request_logging_middleware
@@ -175,6 +179,10 @@ def create_app() -> FastAPI:
     app.include_router(query_router)
     app.include_router(voice_router)
     app.include_router(structured_outputs_router)
+    # Team collaboration routers
+    app.include_router(projects_router)
+    app.include_router(sharing_router)
+    app.include_router(annotations_router)
     return app
 
 

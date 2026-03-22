@@ -49,6 +49,14 @@ BASE_PERMISSIONS: list[str] = [
     "documents:delete",
     "query:execute",
     "voice:execute",
+    # Team collaboration permissions
+    "sharing:read",
+    "sharing:write",
+    "projects:read",
+    "projects:write",
+    "projects:delete",
+    "annotations:read",
+    "annotations:write",
 ]
 
 _CASBIN_IMPORT_ERROR = "RBAC dependency 'casbin' is not installed in this runtime. Install it and restart."
@@ -152,7 +160,13 @@ async def ensure_default_roles_for_tenant(session: AsyncSession, tenant_id: uuid
         perms_by_name[name].id for name in BASE_PERMISSIONS if name in perms_by_name]
     member_perm_ids = [
         perms_by_name[name].id
-        for name in ("documents:read", "documents:write", "documents:delete", "query:execute", "voice:execute")
+        for name in (
+            "documents:read", "documents:write", "documents:delete",
+            "query:execute", "voice:execute",
+            "sharing:read", "sharing:write",
+            "projects:read", "projects:write",
+            "annotations:read", "annotations:write",
+        )
         if name in perms_by_name
     ]
 

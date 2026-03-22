@@ -80,7 +80,8 @@ def get_async_sessionmaker() -> async_sessionmaker[AsyncSession]:
     global _async_sessionmaker
     if _async_sessionmaker is not None:
         return _async_sessionmaker
-    _async_sessionmaker = async_sessionmaker(get_async_engine(), expire_on_commit=False)
+    _async_sessionmaker = async_sessionmaker(
+        get_async_engine(), expire_on_commit=False)
     return _async_sessionmaker
 
 
@@ -120,6 +121,10 @@ async def init_db() -> None:
         importlib.import_module("app.models.document")
         importlib.import_module("app.models.identity")
         importlib.import_module("app.models.message")
+        # Team collaboration models
+        importlib.import_module("app.models.project")
+        importlib.import_module("app.models.sharing")
+        importlib.import_module("app.models.annotation")
 
         try:
             await conn.execute(text("CREATE EXTENSION IF NOT EXISTS vector"))

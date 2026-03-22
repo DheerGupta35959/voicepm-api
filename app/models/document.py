@@ -13,6 +13,14 @@ from sqlalchemy.types import TypeDecorator
 
 from app.core.database import Base, TenantScopedMixin
 from app.models.document_note import DocumentNote
+from app.models.project import Project
+from app.models.sharing import DocumentShare
+
+
+class VisibilityEnum(str, PyEnum):
+    PRIVATE = "private"
+    TEAM = "team"
+    SHARED = "shared"
 
 
 class JSONTextList(TypeDecorator):
@@ -59,6 +67,23 @@ class Document(Base, TenantScopedMixin):
         String(20), nullable=False, default="pending", index=True)
     progress: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
     error_message: Mapped[str | None] = mapped_column(Text, nullable=True)
+    owner_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("users.id"),
+        nullable=True,
+    )
+    visibility: Mapped[VisibilityEnum] = mapped_column(
+        Enum(VisibilityEnum, name="visibility_enum",
+             values_callable=lambda x: [e.value for e in x]),
+        nullable=False,
+        default=VisibilityEnum.PRIVATE,
+    )
+    project_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("projects.id"),
+        nullable=True,
+        index=True,
+    )
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True),
         nullable=False,
@@ -99,6 +124,15 @@ class Document(Base, TenantScopedMixin):
     notes: Mapped[list["DocumentNote"]] = relationship(
         back_populates="document",
         cascade="all, delete-orphan",
+        lazy="selectin",
+    )
+    shares: Mapped[list["DocumentShare"]] = relationship(
+        back_populates="document",
+        cascade="all, delete-orphan",
+        lazy="selectin",
+    )
+    project: Mapped["Project | None"] = relationship(
+        back_populates="documents",
         lazy="selectin",
     )
 
@@ -167,7 +201,8 @@ class UserStory(Base, TenantScopedMixin):
     acceptance_criteria: Mapped[list[str]] = mapped_column(
         JSONTextList(), nullable=True, default=list)
     priority: Mapped[PriorityEnum] = mapped_column(Enum(
-        PriorityEnum, name="priorityenum"), nullable=False, default=PriorityEnum.MEDIUM)
+        PriorityEnum, name="priorityenum", values_callable=lambda x: [e.value for e in x]
+    ), nullable=False, default=PriorityEnum.MEDIUM)
     is_edited: Mapped[bool] = mapped_column(Integer, nullable=False, default=0)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True),
@@ -221,7 +256,8 @@ class Risk(Base, TenantScopedMixin):
         UUID(as_uuid=True), ForeignKey("documents.id"), nullable=False, index=True)
     description: Mapped[str] = mapped_column(Text, nullable=False)
     severity: Mapped[SeverityEnum] = mapped_column(Enum(
-        SeverityEnum, name="severityenum"), nullable=False, default=SeverityEnum.MEDIUM)
+        SeverityEnum, name="severityenum", values_callable=lambda x: [e.value for e in x]
+    ), nullable=False, default=SeverityEnum.MEDIUM)
     category: Mapped[str] = mapped_column(
         Text, nullable=False, default="General")
     mitigation: Mapped[str] = mapped_column(Text, nullable=False)
