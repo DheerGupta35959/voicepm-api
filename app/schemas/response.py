@@ -9,16 +9,23 @@ from pydantic import BaseModel, Field
 class TaskItem(BaseModel):
     title: str
     description: str
+    acceptance_criteria: list[str] | None = None
+    estimated_effort: str | None = None
 
 
 class UserStoryItem(BaseModel):
     title: str
     story: str
+    role: str | None = None
+    acceptance_criteria: list[str] | None = None
+    priority: str | None = None
 
 
 class RiskItem(BaseModel):
     risk: str
     impact: str
+    severity: str | None = None
+    category: str | None = None
 
 
 class TasksOutput(BaseModel):

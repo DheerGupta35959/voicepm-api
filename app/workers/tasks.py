@@ -157,39 +157,45 @@ def _coerce_priority(value: Any, default: str = "Medium") -> str:
 
 def _build_structured_outputs_prompt(document_text: str, document_filename: str) -> str:
     return (
-        "You are an AI product assistant.\n\n"
-        "Given the following product document, generate structured outputs.\n\n"
+        "You are an AI product assistant specialized in requirements analysis.\n\n"
+        "Given the following product document, generate comprehensive structured outputs.\n\n"
         "Return a single JSON object with this exact shape:\n"
         "{\n"
         '  "user_stories": [\n'
         "    {\n"
-        '      "role": "string",\n'
-        '      "feature": "string",\n'
-        '      "benefit": "string",\n'
-        '      "acceptance_criteria": ["string"],\n'
+        '      "role": "string (e.g., admin, end user, customer)",\n'
+        '      "feature": "string (specific functionality)",\n'
+        '      "benefit": "string (value delivered)",\n'
+        '      "acceptance_criteria": ["string (testable condition 1)", "string (testable condition 2)", "string (testable condition 3)"],\n'
         '      "priority": "High|Medium|Low"\n'
         "    }\n"
         "  ],\n"
         '  "jira_tasks": [\n'
         "    {\n"
-        '      "title": "string",\n'
-        '      "description": "string",\n'
-        '      "acceptance_criteria": ["string"],\n'
-        '      "estimated_effort": "string|null"\n'
+        '      "title": "string (action-oriented, e.g., Implement X)",\n'
+        '      "description": "string (detailed technical description)",\n'
+        '      "acceptance_criteria": ["string (testable condition 1)", "string (testable condition 2)", "string (testable condition 3)"],\n'
+        '      "estimated_effort": "string (e.g., 3 story points, 2 days, Medium)"\n'
         "    }\n"
         "  ],\n"
         '  "risks": [\n'
         "    {\n"
         '      "description": "string",\n'
         '      "severity": "High|Medium|Low",\n'
-        '      "category": "string",\n'
-        '      "mitigation": "string"\n'
+        '      "category": "string (e.g., Technical, Business, Operational)",\n'
+        '      "mitigation": "string (specific mitigation strategy)"\n'
         "    }\n"
         "  ]\n"
         "}\n\n"
-        f"Constraints:\n- Up to {settings.structured_outputs_max_items} items per list.\n"
-        "- No markdown.\n"
-        "- Use empty lists when nothing is present.\n\n"
+        f"IMPORTANT CONSTRAINTS:\n"
+        f"- CRITICAL: Every user story MUST have 2-5 acceptance_criteria items. Do NOT return empty arrays.\n"
+        f"- CRITICAL: Every jira task MUST have 2-5 acceptance_criteria items. Do NOT return empty arrays.\n"
+        f"- CRITICAL: Every jira task MUST include an estimated_effort value (e.g., \"3 points\", \"2 days\").\n"
+        f"- Up to {settings.structured_outputs_max_items} items per list.\n"
+        f"- No markdown formatting.\n"
+        f"- acceptance_criteria must be concrete, testable conditions (not vague descriptions).\n\n"
+        f"Example acceptance criteria format:\n"
+        f'  "acceptance_criteria": ["User can login with email and password", "Session persists for 30 days", "Logout clears session"]\n\n'
         f"Document filename: {document_filename}\n\n"
         f"Document:\n{document_text}\n"
     )

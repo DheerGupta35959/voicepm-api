@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import uuid
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.rbac import require_permission
@@ -241,6 +241,8 @@ async def delete_risk(
 @router.post("/documents/{document_id}/regenerate/user-stories", response_model=RegenerateResponse)
 async def regenerate_user_stories(
     document_id: uuid.UUID,
+    replace: bool = Query(
+        default=True, description="If true, replaces existing user stories; if false, adds new ones"),
     _perm=Depends(require_permission("query", "execute")),
     document: Document = Depends(get_document_or_404),
     session: AsyncSession = Depends(get_tenant_session),
@@ -258,7 +260,7 @@ async def regenerate_user_stories(
             output_repo=output_repo,
         )
 
-        count = await regenerate_service.regenerate_user_stories(document_id)
+        count = await regenerate_service.regenerate_user_stories(document_id, clear_existing=replace)
 
         return RegenerateResponse(
             message=f"Successfully regenerated {count} user stories",
@@ -277,6 +279,8 @@ async def regenerate_user_stories(
 @router.post("/documents/{document_id}/regenerate/jira-tasks", response_model=RegenerateResponse)
 async def regenerate_jira_tasks(
     document_id: uuid.UUID,
+    replace: bool = Query(
+        default=True, description="If true, replaces existing tasks; if false, adds new ones"),
     _perm=Depends(require_permission("query", "execute")),
     document: Document = Depends(get_document_or_404),
     session: AsyncSession = Depends(get_tenant_session),
@@ -294,7 +298,7 @@ async def regenerate_jira_tasks(
             output_repo=output_repo,
         )
 
-        count = await regenerate_service.regenerate_jira_tasks(document_id)
+        count = await regenerate_service.regenerate_jira_tasks(document_id, clear_existing=replace)
 
         return RegenerateResponse(
             message=f"Successfully regenerated {count} Jira tasks",
@@ -313,6 +317,8 @@ async def regenerate_jira_tasks(
 @router.post("/documents/{document_id}/regenerate/risks", response_model=RegenerateResponse)
 async def regenerate_risks(
     document_id: uuid.UUID,
+    replace: bool = Query(
+        default=True, description="If true, replaces existing risks; if false, adds new ones"),
     _perm=Depends(require_permission("query", "execute")),
     document: Document = Depends(get_document_or_404),
     session: AsyncSession = Depends(get_tenant_session),
@@ -330,7 +336,7 @@ async def regenerate_risks(
             output_repo=output_repo,
         )
 
-        count = await regenerate_service.regenerate_risks(document_id)
+        count = await regenerate_service.regenerate_risks(document_id, clear_existing=replace)
 
         return RegenerateResponse(
             message=f"Successfully regenerated {count} risks",

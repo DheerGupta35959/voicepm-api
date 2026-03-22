@@ -89,6 +89,18 @@ class StructuredOutputRepository:
         await self._session.commit()
         return True
 
+    async def delete_user_stories_by_document(self, document_id: uuid.UUID) -> int:
+        """Delete all user stories for a document.
+
+        Returns: Number of user stories deleted
+        """
+        from sqlalchemy import delete
+        result = await self._session.execute(
+            delete(UserStory).where(UserStory.document_id == document_id)
+        )
+        await self._session.commit()
+        return result.rowcount or 0
+
     # Jira Tasks
     async def create_jira_task(
         self,
@@ -159,6 +171,18 @@ class StructuredOutputRepository:
         await self._session.commit()
         return True
 
+    async def delete_jira_tasks_by_document(self, document_id: uuid.UUID) -> int:
+        """Delete all Jira tasks for a document.
+
+        Returns: Number of tasks deleted
+        """
+        from sqlalchemy import delete
+        result = await self._session.execute(
+            delete(JiraTask).where(JiraTask.document_id == document_id)
+        )
+        await self._session.commit()
+        return result.rowcount or 0
+
     # Risks
     async def create_risk(
         self,
@@ -228,6 +252,18 @@ class StructuredOutputRepository:
         await self._session.delete(risk)
         await self._session.commit()
         return True
+
+    async def delete_risks_by_document(self, document_id: uuid.UUID) -> int:
+        """Delete all risks for a document.
+
+        Returns: Number of risks deleted
+        """
+        from sqlalchemy import delete
+        result = await self._session.execute(
+            delete(Risk).where(Risk.document_id == document_id)
+        )
+        await self._session.commit()
+        return result.rowcount or 0
 
     async def create_from_query_structured_output(
         self,
