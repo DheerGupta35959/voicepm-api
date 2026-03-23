@@ -81,7 +81,8 @@ async def transcribe(
     try:
         text = await voice_service.transcribe_audio(audio_bytes, filename=filename, content_type=audio.content_type)
     except EmptyAudioError as e:
-        logger.warning("Empty audio received: filename=%s, content_type=%s", filename, audio.content_type)
+        logger.warning(
+            "Empty audio received: filename=%s, content_type=%s", filename, audio.content_type)
         raise HTTPException(
             status_code=400,
             detail={
@@ -149,7 +150,8 @@ async def voice_query(
     try:
         transcription = await voice_service.transcribe_audio(audio_bytes, filename=filename, content_type=audio.content_type)
     except EmptyAudioError as e:
-        logger.warning("Empty audio received in voice query: filename=%s, content_type=%s", filename, audio.content_type)
+        logger.warning(
+            "Empty audio received in voice query: filename=%s, content_type=%s", filename, audio.content_type)
         raise HTTPException(
             status_code=400,
             detail={
@@ -285,7 +287,8 @@ async def voice_query_with_tts(
     try:
         transcription = await voice_service.transcribe_audio(audio_bytes, filename=filename, content_type=audio.content_type)
     except EmptyAudioError as e:
-        logger.warning("Empty audio received in voice query with TTS: filename=%s, content_type=%s", filename, audio.content_type)
+        logger.warning(
+            "Empty audio received in voice query with TTS: filename=%s, content_type=%s", filename, audio.content_type)
         raise HTTPException(
             status_code=400,
             detail={
@@ -419,10 +422,10 @@ async def voice_websocket(websocket: WebSocket):
                             })
                             continue
 
-                        # Get document ID if provided
-                        document_id = data.get("documentId")
-                        if not document_id:
-                            await websocket.send_json({"error": "documentId is required"})
+                        # Get document ID from message or fall back to stored config
+                        doc_id = data.get("documentId") or document_id
+                        if not doc_id:
+                            await websocket.send_json({"error": "documentId is required. Provide it in 'done' message or 'config' message."})
                             continue
 
                         # Process audio through STT
@@ -444,13 +447,13 @@ async def voice_websocket(websocket: WebSocket):
                             await websocket.send_json({
                                 "type": "transcription",
                                 "text": transcription or "[No speech detected]",
-                                "documentId": document_id
+                                "documentId": doc_id
                             })
                         except EmptyAudioError as e:
                             logger.warning(
                                 "WebSocket transcription failed - empty audio: "
                                 "documentId=%s, audio_size=%d bytes",
-                                document_id, len(audio_buffer)
+                                doc_id, len(audio_buffer)
                             )
                             await websocket.send_json({
                                 "type": "error",
@@ -462,7 +465,7 @@ async def voice_websocket(websocket: WebSocket):
                             await websocket.send_json({
                                 "type": "transcription",
                                 "text": f"[Transcription failed: {str(e)}]",
-                                "documentId": document_id,
+                                "documentId": doc_id,
                                 "error": str(e)
                             })
                         finally:
@@ -491,6 +494,11 @@ async def voice_websocket(websocket: WebSocket):
                     elif msg_type == "config":
                         # Receive configuration
                         voice = data.get("voice", "alloy")
+                        # Store documentId from config for later use
+                        if data.get("documentId"):
+                            document_id = data.get("documentId")
+                            logger.info(
+                                f"[WebSocket] Received documentId from config: {document_id}")
                         await websocket.send_json({"type": "config_ack", "voice": voice})
 
                 except json.JSONDecodeError:
