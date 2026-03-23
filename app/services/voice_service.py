@@ -96,13 +96,43 @@ class VoiceService:
 
     @retry(stop=stop_after_attempt(3), wait=wait_exponential(multiplier=0.5, min=0.5, max=4))
     async def _transcribe_with_openai(self, audio_bytes: bytes, filename: str, content_type: str | None) -> str:
-        file_arg = (self._normalize_filename(filename, content_type),
-                    audio_bytes, content_type or "application/octet-stream")
-        result = await self._client.audio.transcriptions.create(
-            model=self._settings.openai_whisper_model,
-            file=file_arg,
+        # Log audio details for debugging
+        audio_size = len(audio_bytes)
+        logger.info(
+            f"[STT] OpenAI transcription attempt: filename={filename}, "
+            f"content_type={content_type}, size={audio_size} bytes"
         )
-        return (result.text or "").strip()
+
+        # Convert webm/opus to wav for better compatibility
+        processed_audio_bytes = audio_bytes
+        if content_type and ("webm" in content_type or "ogg" in content_type or "opus" in content_type):
+            try:
+                processed_audio_bytes = self._convert_to_wav(audio_bytes)
+                logger.info(
+                    f"[STT] Converted webm/opus to wav, new size={len(processed_audio_bytes)} bytes")
+            except Exception as e:
+                logger.warning(
+                    f"[STT] Audio conversion failed: {e}, using original format")
+
+        # Normalize filename for the processed audio
+        normalized_filename = self._normalize_filename(
+            filename, "audio/wav" if processed_audio_bytes != audio_bytes else content_type)
+
+        file_arg = (normalized_filename, processed_audio_bytes, "audio/wav" if processed_audio_bytes !=
+                    audio_bytes else (content_type or "application/octet-stream"))
+
+        try:
+            result = await self._client.audio.transcriptions.create(
+                model=self._settings.openai_whisper_model,
+                file=file_arg,
+            )
+            return (result.text or "").strip()
+        except Exception as e:
+            logger.error(
+                f"[STT] OpenAI transcription failed: {type(e).__name__}: {e}. "
+                f"Audio size: {audio_size} bytes, content_type: {content_type}"
+            )
+            raise
 
     @retry(stop=stop_after_attempt(3), wait=wait_exponential(multiplier=0.5, min=0.5, max=4))
     async def _transcribe_with_sarvam(self, audio_bytes: bytes, filename: str, content_type: str | None) -> str:

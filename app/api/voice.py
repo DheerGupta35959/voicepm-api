@@ -399,7 +399,12 @@ async def voice_websocket(websocket: WebSocket):
 
             # Handle binary audio data
             if "bytes" in message:
+                chunk_size = len(message["bytes"])
                 audio_buffer.extend(message["bytes"])
+                logger.debug(
+                    f"[WebSocket] Received audio chunk: {chunk_size} bytes. "
+                    f"Total buffer: {len(audio_buffer)} bytes"
+                )
 
             # Handle text messages (control messages)
             elif "text" in message:
@@ -408,8 +413,15 @@ async def voice_websocket(websocket: WebSocket):
                     msg_type = data.get("type")
 
                     if msg_type == "done":
+                        # Log audio buffer stats
+                        buffer_size = len(audio_buffer)
+                        logger.info(
+                            f"[WebSocket] Processing 'done' message. "
+                            f"Audio buffer size: {buffer_size} bytes, documentId: {data.get('documentId') or document_id}"
+                        )
+
                         # Process accumulated audio
-                        if len(audio_buffer) == 0:
+                        if buffer_size == 0:
                             logger.warning(
                                 "WebSocket received empty audio buffer from client. "
                                 "documentId=%s, client may have sent empty recording.",
@@ -421,6 +433,14 @@ async def voice_websocket(websocket: WebSocket):
                                 "message": "No audio data was received. Please try recording again."
                             })
                             continue
+
+                        # Minimum audio size check (Whisper needs at least ~100 bytes for any meaningful audio)
+                        MIN_AUDIO_SIZE = 100
+                        if buffer_size < MIN_AUDIO_SIZE:
+                            logger.warning(
+                                f"[WebSocket] Audio buffer too small: {buffer_size} bytes (minimum: {MIN_AUDIO_SIZE}). "
+                                f"This might be silence or a recording error."
+                            )
 
                         # Get document ID from message or fall back to stored config
                         doc_id = data.get("documentId") or document_id
