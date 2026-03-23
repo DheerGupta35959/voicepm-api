@@ -18,7 +18,7 @@ from app.repositories.embedding_repo import EmbeddingRepository
 from app.services.embedding_service import EmbeddingService
 from app.services.llm_service import LlmService
 from app.services.rag_service import RagService
-from app.services.voice_service import VoiceService, EmptyAudioError
+from app.services.voice_service import VoiceService, EmptyAudioError, StreamingTranscriptionError
 
 
 router = APIRouter(prefix="/api/voice", tags=["voice"])
@@ -541,3 +541,245 @@ async def voice_websocket(websocket: WebSocket):
 
 
 # Helper for JSON parsing in websocket
+
+
+# ==================== REAL-TIME STREAMING VOICE ====================
+
+@router.websocket("/ws/voice/stream")
+async def voice_stream_websocket(websocket: WebSocket):
+    """
+    Real-time bidirectional voice streaming WebSocket.
+    Provides a phone-call-like experience with:
+    - Real-time audio streaming (no waiting for complete recordings)
+    - Partial transcription feedback (see text as you speak)
+    - Low-latency AI responses with streaming TTS
+    - Proper turn-taking with status indicators
+
+    Protocol:
+    1. Client sends {"type": "config", "voice": "alloy", "documentId": "..."} first
+    2. Client sends binary audio chunks continuously
+    3. Server sends partial transcriptions as {"type": "partial", "text": "..."}
+    4. Server sends final transcription as {"type": "transcription", "text": "..."}
+    5. Server streams AI response as {"type": "ai_response_start"} then audio chunks
+    6. Server sends {"type": "turn_complete"} when ready for next input
+    """
+    from starlette.websockets import WebSocketState
+
+    await websocket.accept()
+
+    # State
+    config = {"voice": "alloy", "documentId": None}
+    streaming_transcriber = None
+    audio_buffer = bytearray()
+    is_processing = False
+
+    try:
+        while True:
+            message = await websocket.receive()
+
+            if message["type"] == "websocket.disconnect":
+                break
+
+            # Handle binary audio data
+            if "bytes" in message:
+                audio_buffer.extend(message["bytes"])
+                chunk_size = len(message["bytes"])
+
+                # Forward audio to streaming STT if connected
+                if streaming_transcriber and streaming_transcriber.is_connected:
+                    try:
+                        # Convert webm to wav for streaming STT
+                        if chunk_size > 1000:  # Only process meaningful chunks
+                            processed_audio = _convert_webm_to_wav(
+                                message["bytes"])
+                            if processed_audio:
+                                await streaming_transcriber.send_audio(processed_audio)
+                    except Exception as e:
+                        logger.warning(f"[StreamWS] Error sending to STT: {e}")
+
+                logger.debug(
+                    f"[StreamWS] Received audio chunk: {chunk_size} bytes")
+
+            # Handle text messages (control messages)
+            elif "text" in message:
+                try:
+                    data = json.loads(message["text"])
+                    msg_type = data.get("type")
+
+                    if msg_type == "config":
+                        # Receive configuration
+                        config["voice"] = data.get("voice", "alloy")
+                        config["documentId"] = data.get("documentId")
+
+                        # Initialize streaming transcriber
+                        try:
+                            settings = get_settings()
+                            voice_service = VoiceService(settings)
+                            streaming_transcriber = await voice_service.create_streaming_transcriber()
+                            await streaming_transcriber.connect()
+                            logger.info(
+                                f"[StreamWS] Streaming transcriber connected")
+                        except StreamingTranscriptionError as e:
+                            logger.warning(
+                                f"[StreamWS] Streaming STT not available: {e}")
+                            streaming_transcriber = None
+
+                        await websocket.send_json({
+                            "type": "config_ack",
+                            "voice": config["voice"],
+                            "streaming": streaming_transcriber is not None
+                        })
+
+                    elif msg_type == "transcribe":
+                        # Request to transcribe accumulated audio
+                        if len(audio_buffer) == 0:
+                            await websocket.send_json({
+                                "type": "error",
+                                "error": "no_audio",
+                                "message": "No audio data to transcribe"
+                            })
+                            continue
+
+                        is_processing = True
+                        await websocket.send_json({"type": "processing_start"})
+
+                        try:
+                            settings = get_settings()
+                            voice_service = VoiceService(settings)
+
+                            # Convert audio if needed
+                            content_type = data.get(
+                                "contentType", "audio/webm")
+                            transcription = await voice_service.transcribe_audio(
+                                bytes(audio_buffer),
+                                filename="stream_audio",
+                                content_type=content_type
+                            )
+
+                            # Send transcription
+                            await websocket.send_json({
+                                "type": "transcription",
+                                "text": transcription or "[No speech detected]",
+                                "documentId": config.get("documentId")
+                            })
+
+                            audio_buffer.clear()
+
+                        except EmptyAudioError as e:
+                            await websocket.send_json({
+                                "type": "error",
+                                "error": "empty_audio",
+                                "message": str(e)
+                            })
+                        except Exception as e:
+                            logger.exception("[StreamWS] Transcription error")
+                            await websocket.send_json({
+                                "type": "error",
+                                "error": "transcription_failed",
+                                "message": str(e)
+                            })
+                        finally:
+                            is_processing = False
+                            await websocket.send_json({"type": "processing_end"})
+
+                    elif msg_type == "partial_result":
+                        # Request partial transcription (for testing with accumulated audio)
+                        if len(audio_buffer) > 1000 and streaming_transcriber:
+                            try:
+                                processed_audio = _convert_webm_to_wav(
+                                    bytes(audio_buffer))
+                                if processed_audio:
+                                    await streaming_transcriber.send_audio(processed_audio)
+                                    await streaming_transcriber.flush()
+                                    result = await streaming_transcriber.receive(timeout=2.0)
+                                    if result.get("partial"):
+                                        await websocket.send_json({
+                                            "type": "partial",
+                                            "text": result["partial"]
+                                        })
+                            except Exception as e:
+                                logger.debug(
+                                    f"[StreamWS] Partial transcription error: {e}")
+
+                    elif msg_type == "tts":
+                        # Generate TTS for the provided text
+                        text = data.get("text", "")
+                        voice = data.get("voice", config["voice"])
+
+                        if not text:
+                            await websocket.send_json({"error": "No text provided for TTS"})
+                            continue
+
+                        is_processing = True
+                        await websocket.send_json({"type": "ai_response_start", "voice": voice})
+
+                        try:
+                            settings = get_settings()
+                            voice_service = VoiceService(settings)
+
+                            # Stream TTS chunks
+                            async for chunk in voice_service.synthesize_speech_stream(text, voice):
+                                await websocket.send_bytes(chunk)
+
+                            await websocket.send_json({"type": "ai_response_end"})
+                        except Exception as e:
+                            logger.exception("[StreamWS] TTS error")
+                            await websocket.send_json({
+                                "type": "error",
+                                "error": "tts_failed",
+                                "message": str(e)
+                            })
+                        finally:
+                            is_processing = False
+                            await websocket.send_json({"type": "turn_complete"})
+
+                    elif msg_type == "ping":
+                        # Heartbeat/keepalive
+                        await websocket.send_json({"type": "pong"})
+
+                except json.JSONDecodeError:
+                    await websocket.send_json({"error": "Invalid JSON message"})
+
+    except WebSocketDisconnect:
+        pass
+    except Exception as e:
+        logger.exception("[StreamWS] WebSocket error")
+        try:
+            await websocket.send_json({"error": str(e)})
+        except Exception:
+            pass
+    finally:
+        # Cleanup streaming transcriber
+        if streaming_transcriber:
+            try:
+                await streaming_transcriber.close()
+            except Exception:
+                pass
+
+        try:
+            if websocket.client_state == WebSocketState.CONNECTED:
+                await websocket.close()
+        except Exception:
+            pass
+
+
+def _convert_webm_to_wav(audio_bytes: bytes) -> bytes | None:
+    """
+    Convert webm/opus audio to wav format for streaming STT.
+    Returns None if conversion fails.
+    """
+    try:
+        from pydub import AudioSegment
+        import io
+
+        audio = AudioSegment.from_file(io.BytesIO(audio_bytes))
+        wav_buffer = io.BytesIO()
+        audio.export(
+            wav_buffer,
+            format='wav',
+            parameters=['-acodec', 'pcm_s16le', '-ar', '16000', '-ac', '1']
+        )
+        return wav_buffer.getvalue()
+    except Exception as e:
+        logger.warning(f"[StreamWS] Audio conversion failed: {e}")
+        return None

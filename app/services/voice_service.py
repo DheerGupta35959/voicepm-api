@@ -1,8 +1,11 @@
 from __future__ import annotations
 
+import asyncio
+import base64
 import io
 import logging
 import sys
+import uuid
 from urllib.parse import urlparse
 
 from openai import AsyncOpenAI
@@ -15,6 +18,11 @@ logger = logging.getLogger(__name__)
 
 class EmptyAudioError(Exception):
     """Raised when no audio data is provided for transcription."""
+    pass
+
+
+class StreamingTranscriptionError(Exception):
+    """Raised when streaming transcription encounters an error."""
     pass
 
 
@@ -60,6 +68,19 @@ class VoiceService:
         except Exception as e:
             logger.error(f"TTS streaming failed: {e}")
             raise RuntimeError(f"Text-to-speech streaming failed: {e}")
+
+    # ==================== STREAMING TRANSCRIPTION ====================
+
+    async def create_streaming_transcriber(self):
+        """
+        Create a streaming transcriber using Sarvam AI's WebSocket streaming API.
+        Returns a StreamingTranscriber instance.
+        """
+        if not self._settings.sarvam_api_key:
+            raise StreamingTranscriptionError(
+                "Sarvam API key not configured. Set SARVAM_API_KEY in settings."
+            )
+        return StreamingTranscriber(self._settings)
 
     async def transcribe_audio(self, audio_bytes: bytes, filename: str, content_type: str | None) -> str:
         if not audio_bytes:
@@ -224,3 +245,129 @@ class VoiceService:
             logger.warning(
                 "Audio conversion to WAV failed, using original format: %s", e)
             return audio_bytes
+
+
+# ==================== STREAMING TRANSCRIBER ====================
+
+
+class StreamingTranscriber:
+    """
+    Real-time streaming transcription using Sarvam AI's WebSocket streaming API.
+    Provides low-latency transcription with voice activity detection.
+    """
+
+    def __init__(self, settings: Settings):
+        self._settings = settings
+        self._client = None
+        self._ws = None
+        self._session_id = str(uuid.uuid4())
+        self._transcript_buffer = ""
+        self._is_speaking = False
+        self._last_partial_time = 0
+
+    async def connect(self) -> None:
+        """Connect to Sarvam streaming WebSocket."""
+        try:
+            from sarvamai import AsyncSarvamAI
+        except ModuleNotFoundError as exc:
+            raise StreamingTranscriptionError(
+                f"Sarvam STT requires the 'sarvamai' package. Install it with: pip install sarvamai"
+            ) from exc
+
+        self._client = AsyncSarvamAI(
+            api_subscription_key=self._settings.sarvam_api_key)
+
+        # Connect to streaming WebSocket
+        self._ws = await self._client.speech_to_text_streaming.connect(
+            model=self._settings.sarvam_stt_model or "saaras:v3",
+            high_vad_sensitivity=True,
+            flush_signal=True,
+        )
+        logger.info(
+            f"[StreamingSTT] Connected to Sarvam streaming API, session_id={self._session_id}")
+
+    async def send_audio(self, audio_bytes: bytes) -> None:
+        """
+        Send audio chunk to the streaming API.
+        Audio should be in WAV/PCM format at 16kHz.
+        """
+        if not self._ws:
+            raise StreamingTranscriptionError(
+                "Not connected. Call connect() first.")
+
+        # Convert to base64 as required by Sarvam
+        audio_base64 = base64.b64encode(audio_bytes).decode("utf-8")
+
+        try:
+            await self._ws.transcribe(
+                audio=audio_base64,
+                encoding="audio/wav",
+                sample_rate=16000
+            )
+        except Exception as e:
+            logger.error(f"[StreamingSTT] Error sending audio: {e}")
+            raise StreamingTranscriptionError(f"Failed to send audio: {e}")
+
+    async def flush(self) -> None:
+        """Flush the audio buffer to get final transcription."""
+        if not self._ws:
+            return
+        try:
+            await self._ws.flush()
+        except Exception as e:
+            logger.warning(f"[StreamingSTT] Flush error: {e}")
+
+    async def receive(self, timeout: float = 5.0) -> dict:
+        """
+        Receive transcription response from the streaming API.
+        Returns dict with 'text', 'partial', and 'finished' keys.
+        """
+        if not self._ws:
+            raise StreamingTranscriptionError(
+                "Not connected. Call connect() first.")
+
+        try:
+            response = await asyncio.wait_for(self._ws.recv(), timeout=timeout)
+            result = {
+                "text": "",
+                "partial": "",
+                "finished": False,
+                "session_id": self._session_id
+            }
+
+            if isinstance(response, dict):
+                # Sarvam returns dict with transcript
+                if "transcript" in response:
+                    result["text"] = response["transcript"]
+                if "partial_transcript" in response:
+                    result["partial"] = response["partial_transcript"]
+                # Check if speech ended (eos = end of speech)
+                if response.get("eos"):
+                    result["finished"] = True
+            elif hasattr(response, "transcript"):
+                result["text"] = response.transcript
+                result["finished"] = getattr(response, "eos", False)
+
+            return result
+        except asyncio.TimeoutError:
+            return {"text": "", "partial": "", "finished": False, "session_id": self._session_id}
+        except Exception as e:
+            logger.error(f"[StreamingSTT] Receive error: {e}")
+            raise StreamingTranscriptionError(
+                f"Failed to receive transcription: {e}")
+
+    async def close(self) -> None:
+        """Close the streaming connection."""
+        if self._ws:
+            try:
+                await self._ws.aclose()
+            except Exception as e:
+                logger.warning(f"[StreamingSTT] Close error: {e}")
+            self._ws = None
+        logger.info(
+            f"[StreamingSTT] Connection closed, session_id={self._session_id}")
+
+    @property
+    def is_connected(self) -> bool:
+        """Check if WebSocket is connected."""
+        return self._ws is not None
