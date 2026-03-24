@@ -103,6 +103,12 @@ class Tenant(Base):
         back_populates="tenant", cascade="all, delete-orphan", lazy="selectin")
     teams: Mapped[list["Team"]] = relationship(
         back_populates="tenant", cascade="all, delete-orphan", lazy="selectin")
+    integration_credentials: Mapped[list["IntegrationCredential"]] = relationship(
+        "IntegrationCredential",
+        back_populates="tenant",
+        cascade="all, delete-orphan",
+        lazy="selectin",
+    )
 
 
 class User(Base, TenantScopedMixin):
@@ -153,6 +159,12 @@ class User(Base, TenantScopedMixin):
     )
     annotations: Mapped[list["Annotation"]] = relationship(
         back_populates="author",
+        cascade="all, delete-orphan",
+        lazy="selectin",
+    )
+    integration_credentials: Mapped[list["IntegrationCredential"]] = relationship(
+        "IntegrationCredential",
+        back_populates="user",
         cascade="all, delete-orphan",
         lazy="selectin",
     )

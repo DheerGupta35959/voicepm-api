@@ -121,6 +121,39 @@ class Settings(BaseSettings):
     graylog_timeout_seconds: float = Field(
         5.0, description="Graylog connection timeout in seconds.")
 
+    # Encryption Configuration
+    encryption_key: str | None = Field(
+        None,
+        description="Fernet encryption key for credential storage. Generate with: python -c \"from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())\"",
+    )
+
+    # Jira OAuth Configuration
+    jira_client_id: str | None = Field(
+        None, description="Atlassian Jira OAuth app client ID.")
+    jira_client_secret: str | None = Field(
+        None, description="Atlassian Jira OAuth app client secret.")
+    jira_redirect_uri: str = Field(
+        "http://localhost:8000/api/integrations/jira/callback",
+        description="Jira OAuth callback URL.")
+
+    # Notion OAuth Configuration
+    notion_client_id: str | None = Field(
+        None, description="Notion OAuth app client ID.")
+    notion_client_secret: str | None = Field(
+        None, description="Notion OAuth app client secret.")
+    notion_redirect_uri: str = Field(
+        "http://localhost:8000/api/integrations/notion/callback",
+        description="Notion OAuth callback URL.")
+
+    # Slack OAuth Configuration
+    slack_client_id: str | None = Field(
+        None, description="Slack OAuth app client ID.")
+    slack_client_secret: str | None = Field(
+        None, description="Slack OAuth app client secret.")
+    slack_redirect_uri: str = Field(
+        "http://localhost:8000/api/integrations/slack/callback",
+        description="Slack OAuth callback URL.")
+
     @model_validator(mode="after")
     def _validate_secrets(self) -> "Settings":
         if self.environment == "production" and self.jwt_secret_key == "dev-secret":

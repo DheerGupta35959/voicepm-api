@@ -19,6 +19,7 @@ from sqlalchemy import select
 from app.api.auth import router as auth_router
 from app.api.document_notes import router as document_notes_router
 from app.api.health import router as health_router
+from app.api.integrations import router as integrations_router
 from app.api.query import router as query_router
 from app.api.rbac_admin import router as rbac_router
 from app.api.structured_outputs import router as structured_outputs_router
@@ -183,6 +184,8 @@ def create_app() -> FastAPI:
     app.include_router(projects_router)
     app.include_router(sharing_router)
     app.include_router(annotations_router)
+    # Phase 4: External integrations
+    app.include_router(integrations_router)
     return app
 
 
