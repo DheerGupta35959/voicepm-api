@@ -70,7 +70,11 @@ def get_async_engine() -> AsyncEngine:
     settings = get_settings()
     _async_engine = create_async_engine(
         settings.database_url,
-        pool_pre_ping=True,
+        pool_size=settings.db_pool_size,
+        max_overflow=settings.db_max_overflow,
+        pool_timeout=settings.db_pool_timeout,
+        pool_recycle=settings.db_pool_recycle if settings.db_pool_recycle > 0 else None,
+        pool_pre_ping=settings.db_pool_pre_ping,
         future=True,
     )
     return _async_engine
@@ -104,7 +108,11 @@ def get_sync_engine() -> Engine:
     settings = get_settings()
     _sync_engine = create_engine(
         settings.database_url_sync,
-        pool_pre_ping=True,
+        pool_size=settings.db_pool_size,
+        max_overflow=settings.db_max_overflow,
+        pool_timeout=settings.db_pool_timeout,
+        pool_recycle=settings.db_pool_recycle if settings.db_pool_recycle > 0 else None,
+        pool_pre_ping=settings.db_pool_pre_ping,
         future=True,
         connect_args={"client_encoding": "UTF8"},
     )

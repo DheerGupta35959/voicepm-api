@@ -25,10 +25,32 @@ class Settings(BaseSettings):
     redis_url: str = Field(...,
                            description="Redis URL, used for Celery broker/backend.")
 
+    # Database Connection Pool Settings
+    db_pool_size: int = Field(
+        10, ge=1, le=100, description="Connection pool size")
+    db_max_overflow: int = Field(
+        20, ge=0, le=100, description="Max overflow connections")
+    db_pool_timeout: int = Field(
+        30, ge=1, le=300, description="Pool timeout in seconds")
+    db_pool_recycle: int = Field(
+        3600, ge=0, description="Connection recycle time in seconds (0 to disable)")
+    db_pool_pre_ping: bool = Field(
+        True, description="Verify connections before use")
+
     cors_allow_origins: list[str] = Field(
         default_factory=lambda: ["http://localhost:5173", "http://localhost:3000"])
     cors_allow_all: bool = Field(
         False, description="Allow all origins (development only).")
+    cors_allow_methods: list[str] = Field(
+        default_factory=lambda: ["GET", "POST",
+                                 "PUT", "DELETE", "PATCH", "OPTIONS"],
+        description="Allowed HTTP methods for CORS")
+    cors_allow_headers: list[str] = Field(
+        default_factory=lambda: ["Authorization",
+                                 "Content-Type", "X-Request-ID"],
+        description="Allowed HTTP headers for CORS")
+    cors_max_age: int = Field(
+        600, ge=0, description="CORS preflight cache duration in seconds")
 
     jwt_secret_key: str = Field("dev-secret", description="JWT signing key.")
     jwt_algorithm: str = Field("HS256", description="JWT signing algorithm.")
@@ -156,8 +178,15 @@ class Settings(BaseSettings):
 
     @model_validator(mode="after")
     def _validate_secrets(self) -> "Settings":
-        if self.environment == "production" and self.jwt_secret_key == "dev-secret":
-            raise ValueError("JWT_SECRET_KEY must be set in production.")
+        if self.environment == "production":
+            if self.jwt_secret_key == "dev-secret":
+                raise ValueError("JWT_SECRET_KEY must be set in production.")
+            if self.cors_allow_all:
+                raise ValueError(
+                    "CORS_ALLOW_ALL cannot be true in production.")
+            if "*" in self.cors_allow_origins:
+                raise ValueError(
+                    "CORS_ALLOW_ORIGINS cannot contain '*' in production.")
         return self
 
     def ensure_dirs(self) -> None:

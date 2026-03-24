@@ -137,19 +137,26 @@ def create_app() -> FastAPI:
     )
 
     # Configure CORS
-    if settings.cors_allow_all or settings.environment == "development":
-        # Allow all origins in development mode or when explicitly enabled
+    # Only allow all origins in development mode AND when cors_allow_all is explicitly enabled
+    if settings.environment == "development" and settings.cors_allow_all:
         allow_origins = ["*"]
+        allow_methods = ["*"]
+        allow_headers = ["*"]
+        expose_headers = ["*"]
     else:
         allow_origins = settings.cors_allow_origins
+        allow_methods = settings.cors_allow_methods
+        allow_headers = settings.cors_allow_headers
+        expose_headers = ["X-Request-ID"]  # Limited, not "*"
 
     app.add_middleware(
         CORSMiddleware,
         allow_origins=allow_origins,
         allow_credentials=True,
-        allow_methods=["*"],
-        allow_headers=["*"],
-        expose_headers=["*"],
+        allow_methods=allow_methods,
+        allow_headers=allow_headers,
+        expose_headers=expose_headers,
+        max_age=settings.cors_max_age,
     )
 
     # Add tenant middleware (must be after CORS)
@@ -186,6 +193,9 @@ def create_app() -> FastAPI:
     app.include_router(annotations_router)
     # Phase 4: External integrations
     app.include_router(integrations_router)
+    # Admin routers
+    from app.api.admin import router as admin_router
+    app.include_router(admin_router)
     return app
 
 

@@ -1,4 +1,5 @@
 from __future__ import annotations
+from app.core.celery_config import configure_celery
 
 import json
 import logging
@@ -65,17 +66,9 @@ celery_app = Celery(
     broker=settings.redis_url,
     backend=settings.redis_url,
 )
-celery_app.conf.update(
-    task_serializer="json",
-    accept_content=["json"],
-    result_serializer="json",
-    task_track_started=True,
-    broker_connection_retry_on_startup=True,
-    task_acks_late=True,
-    task_reject_on_worker_lost=True,
-    worker_prefetch_multiplier=1,
-    broker_transport_options={"visibility_timeout": 3600},
-)
+
+# Apply production-ready Celery configuration
+configure_celery(celery_app)
 
 
 def celery_worker_available() -> bool:
@@ -201,8 +194,17 @@ def _build_structured_outputs_prompt(document_text: str, document_filename: str)
     )
 
 
-@celery_app.task(name="voicepm.process_document")
-def process_document(document_id: str, file_path: str) -> None:
+@celery_app.task(
+    name="voicepm.process_document",
+    bind=True,
+    max_retries=3,
+    default_retry_delay=60,
+    autoretry_for=(Exception,),
+    retry_backoff=True,
+    retry_backoff_max=600,  # Max 10 minutes between retries
+    retry_jitter=True,  # Add random jitter to prevent thundering herd
+)
+def process_document(self, document_id: str, file_path: str) -> None:
     doc_id = uuid.UUID(document_id)
     path = Path(file_path)
     lock_key = f"voicepm:document:{document_id}:lock"
@@ -496,7 +498,22 @@ def process_document(document_id: str, file_path: str) -> None:
                 _publish_document_update(document)
         except Exception:
             pass
-        raise
+
+        # Send to DLQ if max retries exceeded
+        if self.request.retries >= self.max_retries:
+            from app.core.celery_config import send_to_dlq
+            send_to_dlq(
+                redis_client=_get_redis(),
+                task_name=self.name,
+                task_id=self.request.id,
+                args=(document_id, file_path),
+                kwargs={},
+                error=str(e),
+                retry_count=self.request.retries,
+            )
+
+        # Re-raise to trigger retry
+        raise self.retry(exc=e)
     finally:
         try:
             current = _get_redis().get(lock_key)

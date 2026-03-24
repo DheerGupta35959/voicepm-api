@@ -1,5 +1,5 @@
 from __future__ import annotations
-from starlette.websockets import WebSocket, WebSocketDisconnect
+from starlette.websockets import WebSocket, WebSocketDisconnect, WebSocketState
 import json
 
 import logging
@@ -13,6 +13,14 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.config import Settings, get_settings
 from app.core.rbac import require_permission
 from app.core.tenancy import get_tenant_session
+from app.core.websocket_auth import (
+    TokenPayload,
+    WebSocketAuthError,
+    close_websocket_auth_error,
+    require_websocket_permission,
+    validate_websocket_token,
+    verify_document_access,
+)
 from app.repositories.document_repo import DocumentRepository
 from app.repositories.embedding_repo import EmbeddingRepository
 from app.services.embedding_service import EmbeddingService
@@ -382,13 +390,28 @@ async def voice_websocket(websocket: WebSocket):
     3. Server sends transcription back as JSON
     4. Client can request TTS by sending {"type": "tts", "text": "...", "voice": "alloy"}
     5. Server streams TTS audio chunks back as binary
+
+    Authentication:
+    - Requires JWT token in query params: ?token=<jwt_access_token>
+    - Requires 'voice:execute' permission
+    - Document access verified when documentId is provided
     """
-    from starlette.websockets import WebSocketState
+    # Authenticate WebSocket connection
+    try:
+        token_payload = await validate_websocket_token(websocket)
+        await require_websocket_permission(
+            websocket, token_payload.user_id, token_payload.tenant_id, "voice", "execute"
+        )
+    except WebSocketAuthError as e:
+        logger.warning(f"WebSocket auth failed: {e.reason}")
+        await close_websocket_auth_error(websocket, e)
+        return
 
     await websocket.accept()
     audio_buffer = bytearray()
     document_id = None
     voice = "alloy"
+    current_token_payload: TokenPayload = token_payload
 
     try:
         while True:
@@ -516,9 +539,33 @@ async def voice_websocket(websocket: WebSocket):
                         voice = data.get("voice", "alloy")
                         # Store documentId from config for later use
                         if data.get("documentId"):
-                            document_id = data.get("documentId")
-                            logger.info(
-                                f"[WebSocket] Received documentId from config: {document_id}")
+                            doc_id_str = data.get("documentId")
+                            try:
+                                doc_id_uuid = uuid.UUID(doc_id_str)
+                                # Verify document access
+                                has_access = await verify_document_access(
+                                    websocket,
+                                    doc_id_uuid,
+                                    current_token_payload.user_id,
+                                    current_token_payload.tenant_id,
+                                )
+                                if not has_access:
+                                    await websocket.send_json({
+                                        "type": "error",
+                                        "error": "access_denied",
+                                        "message": "You do not have access to this document"
+                                    })
+                                    continue
+                                document_id = doc_id_str
+                                logger.info(
+                                    f"[WebSocket] Received and verified documentId from config: {document_id}")
+                            except ValueError:
+                                await websocket.send_json({
+                                    "type": "error",
+                                    "error": "invalid_document_id",
+                                    "message": "Invalid document ID format"
+                                })
+                                continue
                         await websocket.send_json({"type": "config_ack", "voice": voice})
 
                 except json.JSONDecodeError:
@@ -562,8 +609,22 @@ async def voice_stream_websocket(websocket: WebSocket):
     4. Server sends final transcription as {"type": "transcription", "text": "..."}
     5. Server streams AI response as {"type": "ai_response_start"} then audio chunks
     6. Server sends {"type": "turn_complete"} when ready for next input
+
+    Authentication:
+    - Requires JWT token in query params: ?token=<jwt_access_token>
+    - Requires 'voice:execute' permission
+    - Document access verified when documentId is provided
     """
-    from starlette.websockets import WebSocketState
+    # Authenticate WebSocket connection
+    try:
+        token_payload = await validate_websocket_token(websocket)
+        await require_websocket_permission(
+            websocket, token_payload.user_id, token_payload.tenant_id, "voice", "execute"
+        )
+    except WebSocketAuthError as e:
+        logger.warning(f"Stream WebSocket auth failed: {e.reason}")
+        await close_websocket_auth_error(websocket, e)
+        return
 
     await websocket.accept()
 
@@ -572,6 +633,7 @@ async def voice_stream_websocket(websocket: WebSocket):
     streaming_transcriber = None
     audio_buffer = bytearray()
     is_processing = False
+    current_token_payload: TokenPayload = token_payload
 
     try:
         while True:
@@ -609,7 +671,37 @@ async def voice_stream_websocket(websocket: WebSocket):
                     if msg_type == "config":
                         # Receive configuration
                         config["voice"] = data.get("voice", "alloy")
-                        config["documentId"] = data.get("documentId")
+
+                        # Verify document access if documentId provided
+                        doc_id = data.get("documentId")
+                        if doc_id:
+                            try:
+                                doc_id_uuid = uuid.UUID(doc_id)
+                                has_access = await verify_document_access(
+                                    websocket,
+                                    doc_id_uuid,
+                                    current_token_payload.user_id,
+                                    current_token_payload.tenant_id,
+                                )
+                                if not has_access:
+                                    await websocket.send_json({
+                                        "type": "error",
+                                        "error": "access_denied",
+                                        "message": "You do not have access to this document"
+                                    })
+                                    continue
+                                config["documentId"] = doc_id
+                                logger.info(
+                                    f"[StreamWS] Document access verified: {doc_id}")
+                            except ValueError:
+                                await websocket.send_json({
+                                    "type": "error",
+                                    "error": "invalid_document_id",
+                                    "message": "Invalid document ID format"
+                                })
+                                continue
+                        else:
+                            config["documentId"] = None
 
                         # Initialize streaming transcriber
                         try:
