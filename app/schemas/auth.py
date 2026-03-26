@@ -88,6 +88,7 @@ class UserResponse(BaseModel):
     id: uuid.UUID
     email: str
     isActive: bool = Field(alias="is_active")
+    onboardingCompleted: bool = Field(alias="onboarding_completed")
     createdAt: datetime = Field(alias="created_at")
     updatedAt: datetime = Field(alias="updated_at")
 
@@ -98,3 +99,8 @@ class AuthResponse(BaseModel):
     user: UserResponse
     tokens: TokenPairResponse
     tenantId: uuid.UUID
+
+
+class OnboardingCompleteResponse(BaseModel):
+    message: str
+    onboardingCompleted: bool

@@ -17,7 +17,8 @@ from app.schemas.auth import (
     AuthResponse, LoginRequest, RefreshRequest, RegisterRequest,
     TokenPairResponse, UserResponse, ChangePasswordRequest,
     ChangePasswordResponse, UserSettingsUpdateRequest, UserSettingsResponse,
-    AppConfigUpdateRequest, AppConfigResponse, RegisterWithTenantRequest
+    AppConfigUpdateRequest, AppConfigResponse, RegisterWithTenantRequest,
+    OnboardingCompleteResponse
 )
 from app.core.security import decode_token
 
@@ -590,4 +591,36 @@ async def update_app_config(
         chunk_size=request.chunk_size if request.chunk_size is not None else 800,
         chunk_overlap=request.chunk_overlap if request.chunk_overlap is not None else 100,
         rag_top_k=request.rag_top_k if request.rag_top_k is not None else 5,
+    )
+
+
+@router.post("/me/onboarding/complete", response_model=OnboardingCompleteResponse)
+async def complete_onboarding(
+    authorization: str | None = None,
+    tenant_id: uuid.UUID = Depends(require_tenant_id),
+    session: AsyncSession = Depends(get_tenant_session),
+    settings: Settings = Depends(get_settings),
+) -> OnboardingCompleteResponse:
+    """Mark user onboarding as completed."""
+    if not authorization or not authorization.startswith("Bearer "):
+        raise HTTPException(
+            status_code=401, detail="Missing or invalid Authorization header.")
+
+    token = authorization[7:]
+    user_id = _get_current_user_id(token, settings, tenant_id)
+
+    result = await session.execute(select(User).where(User.id == user_id))
+    user = result.scalar_one_or_none()
+    if user is None or not user.is_active:
+        raise HTTPException(
+            status_code=401, detail="User not found or inactive.")
+
+    # Mark onboarding as completed
+    user.onboarding_completed = True
+    await session.commit()
+    await session.refresh(user)
+
+    return OnboardingCompleteResponse(
+        message="Onboarding completed successfully.",
+        onboardingCompleted=user.onboarding_completed
     )

@@ -144,10 +144,24 @@ class SecurityHeadersMiddleware(BaseHTTPMiddleware):
             response.headers["Strict-Transport-Security"] = self._get_hsts_header()
 
         # Build and add Content-Security-Policy
-        # Customize CSP based on environment
+        # Customize CSP based on environment and endpoint
         csp = dict(self.csp)
 
-        if settings.environment == "development":
+        # Check if this is an API docs endpoint (Swagger UI or ReDoc)
+        path = request.url.path
+        is_docs_endpoint = path in (
+            "/docs", "/redoc", "/openapi.json") or path.startswith("/docs/")
+
+        if is_docs_endpoint:
+            # Permissive CSP for API documentation pages (Swagger UI, ReDoc)
+            # These pages need to load external resources from CDNs
+            csp["script-src"] = ["'self'", "'unsafe-eval'",
+                                 "'unsafe-inline'", "https://cdn.jsdelivr.net"]
+            csp["style-src"] = ["'self'", "'unsafe-inline'",
+                                "https://cdn.jsdelivr.net"]
+            csp["img-src"] = ["'self'", "data:",
+                              "blob:", "https://fastapi.tiangolo.com"]
+        elif settings.environment == "development":
             # More permissive CSP for development (allows localhost)
             csp["connect-src"] = ["'self'",
                                   "http://localhost:*", "ws://localhost:*"]
