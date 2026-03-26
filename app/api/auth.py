@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import uuid
 
-from fastapi import APIRouter, Depends, Header, HTTPException
+from fastapi import APIRouter, Depends, Header, HTTPException, Response, Request
 from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -20,6 +20,51 @@ from app.schemas.auth import (
     AppConfigUpdateRequest, AppConfigResponse, RegisterWithTenantRequest
 )
 from app.core.security import decode_token
+
+# Cookie names for httpOnly cookie-based auth
+ACCESS_TOKEN_COOKIE = "voicepm_access_token"
+REFRESH_TOKEN_COOKIE = "voicepm_refresh_token"
+
+
+def _set_auth_cookies(
+    response: Response,
+    access_token: str,
+    refresh_token: str,
+    settings: Settings
+) -> None:
+    """Set httpOnly cookies for authentication tokens."""
+    secure = settings.environment == "production"
+    # Access token cookie - short lived
+    response.set_cookie(
+        key=ACCESS_TOKEN_COOKIE,
+        value=access_token,
+        httponly=True,
+        secure=secure,
+        samesite="lax",
+        max_age=settings.jwt_access_token_minutes * 60,
+        path="/",
+    )
+    # Refresh token cookie - longer lived
+    response.set_cookie(
+        key=REFRESH_TOKEN_COOKIE,
+        value=refresh_token,
+        httponly=True,
+        secure=secure,
+        samesite="lax",
+        max_age=settings.jwt_refresh_token_days * 24 * 60 * 60,
+        path="/auth/refresh",  # Only sent to refresh endpoint
+    )
+
+
+def _clear_auth_cookies(response: Response) -> None:
+    """Clear authentication cookies."""
+    response.delete_cookie(key=ACCESS_TOKEN_COOKIE, path="/")
+    response.delete_cookie(key=REFRESH_TOKEN_COOKIE, path="/auth/refresh")
+
+
+def _get_token_from_cookie(request: Request, cookie_name: str) -> str | None:
+    """Extract token from httpOnly cookie."""
+    return request.cookies.get(cookie_name)
 
 
 router = APIRouter(prefix="/auth", tags=["auth"])
@@ -65,6 +110,7 @@ async def _require_tenant_for_auth(
 @router.post("/register", response_model=AuthResponse)
 async def register(
     request: RegisterRequest,
+    response: Response,
     tenant_id: uuid.UUID = Depends(_require_tenant_for_auth),
     session: AsyncSession = Depends(get_tenant_session),
     settings: Settings = Depends(get_settings),
@@ -105,11 +151,17 @@ async def register(
     session.add(UserRole(user_id=user.id, role_id=role.id))
     await session.commit()
 
+    access_token = create_access_token(
+        user_id=user.id, tenant_id=tenant_id, settings=settings)
+    refresh_token = create_refresh_token(
+        user_id=user.id, tenant_id=tenant_id, settings=settings)
+
+    # Set httpOnly cookies for security
+    _set_auth_cookies(response, access_token, refresh_token, settings)
+
     tokens = TokenPairResponse(
-        accessToken=create_access_token(
-            user_id=user.id, tenant_id=tenant_id, settings=settings),
-        refreshToken=create_refresh_token(
-            user_id=user.id, tenant_id=tenant_id, settings=settings),
+        accessToken=access_token,
+        refreshToken=refresh_token,
     )
     return AuthResponse(user=UserResponse.model_validate(user, from_attributes=True), tokens=tokens, tenantId=tenant_id)
 
@@ -117,6 +169,7 @@ async def register(
 @router.post("/register-with-tenant", response_model=AuthResponse)
 async def register_with_tenant(
     request: RegisterWithTenantRequest,
+    response: Response,
     session: AsyncSession = Depends(get_db_session),
     settings: Settings = Depends(get_settings),
 ) -> AuthResponse:
@@ -168,11 +221,17 @@ async def register_with_tenant(
         session.add(UserRole(user_id=user.id, role_id=role.id))
 
     # Transaction committed successfully at this point
+    access_token = create_access_token(
+        user_id=user.id, tenant_id=tenant.id, settings=settings)
+    refresh_token = create_refresh_token(
+        user_id=user.id, tenant_id=tenant.id, settings=settings)
+
+    # Set httpOnly cookies for security
+    _set_auth_cookies(response, access_token, refresh_token, settings)
+
     tokens = TokenPairResponse(
-        accessToken=create_access_token(
-            user_id=user.id, tenant_id=tenant.id, settings=settings),
-        refreshToken=create_refresh_token(
-            user_id=user.id, tenant_id=tenant.id, settings=settings),
+        accessToken=access_token,
+        refreshToken=refresh_token,
     )
     return AuthResponse(user=UserResponse.model_validate(user, from_attributes=True), tokens=tokens, tenantId=tenant.id)
 
@@ -180,6 +239,7 @@ async def register_with_tenant(
 @router.post("/login", response_model=AuthResponse)
 async def login(
     request: LoginRequest,
+    response: Response,
     session: AsyncSession = Depends(get_db_session),
     settings: Settings = Depends(get_settings),
 ) -> AuthResponse:
@@ -206,11 +266,17 @@ async def login(
     # Get tenant_id from user's account
     tenant_id = user.tenant_id
 
+    access_token = create_access_token(
+        user_id=user.id, tenant_id=tenant_id, settings=settings)
+    refresh_token = create_refresh_token(
+        user_id=user.id, tenant_id=tenant_id, settings=settings)
+
+    # Set httpOnly cookies for security
+    _set_auth_cookies(response, access_token, refresh_token, settings)
+
     tokens = TokenPairResponse(
-        accessToken=create_access_token(
-            user_id=user.id, tenant_id=tenant_id, settings=settings),
-        refreshToken=create_refresh_token(
-            user_id=user.id, tenant_id=tenant_id, settings=settings),
+        accessToken=access_token,
+        refreshToken=refresh_token,
     )
 
     # Get tenant name for response
@@ -252,17 +318,28 @@ async def resolve_tenant_by_email(
 
 @router.post("/refresh", response_model=TokenPairResponse)
 async def refresh(
-    request: RefreshRequest,
+    request: Request,
+    response: Response,
+    body: RefreshRequest | None = None,
     session: AsyncSession = Depends(get_db_session),
     settings: Settings = Depends(get_settings),
 ) -> TokenPairResponse:
     """
     Refresh access token using refresh token.
 
+    Supports both httpOnly cookie and request body for backward compatibility.
     Tenant is extracted from the refresh token itself, not from headers.
     """
+    # Try to get refresh token from cookie first, then fall back to body
+    refresh_token = _get_token_from_cookie(request, REFRESH_TOKEN_COOKIE)
+    if not refresh_token and body:
+        refresh_token = body.refreshToken
+
+    if not refresh_token:
+        raise HTTPException(status_code=401, detail="Missing refresh token.")
+
     try:
-        payload = decode_token(request.refreshToken, settings)
+        payload = decode_token(refresh_token, settings)
     except ValueError:
         raise HTTPException(status_code=401, detail="Invalid token.")
 
@@ -285,12 +362,25 @@ async def refresh(
         raise HTTPException(
             status_code=401, detail="User inactive or not found.")
 
+    new_access_token = create_access_token(
+        user_id=user.id, tenant_id=tenant_id, settings=settings)
+    new_refresh_token = create_refresh_token(
+        user_id=user.id, tenant_id=tenant_id, settings=settings)
+
+    # Update httpOnly cookies
+    _set_auth_cookies(response, new_access_token, new_refresh_token, settings)
+
     return TokenPairResponse(
-        accessToken=create_access_token(
-            user_id=user.id, tenant_id=tenant_id, settings=settings),
-        refreshToken=create_refresh_token(
-            user_id=user.id, tenant_id=tenant_id, settings=settings),
+        accessToken=new_access_token,
+        refreshToken=new_refresh_token,
     )
+
+
+@router.post("/logout")
+async def logout(response: Response) -> dict:
+    """Logout user by clearing authentication cookies."""
+    _clear_auth_cookies(response)
+    return {"message": "Logged out successfully."}
 
 
 def _get_current_user_id(token: str, settings: Settings, tenant_id: uuid.UUID) -> uuid.UUID:

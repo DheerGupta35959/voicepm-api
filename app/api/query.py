@@ -8,6 +8,7 @@ from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import Settings, get_settings
+from app.core.input_validation import validate_prompt
 from app.core.rbac import require_permission
 from app.core.tenancy import get_tenant_session
 from app.models.document import QueryMetric
@@ -50,6 +51,14 @@ async def query_document(
     embedding_service: EmbeddingService = Depends(get_embedding_service),
     llm_service: LlmService = Depends(get_llm_service),
 ) -> QueryResponse:
+    # Validate the prompt for security
+    try:
+        validated_message = validate_prompt(request.message)
+        # Update request with sanitized message
+        request.message = validated_message
+    except Exception as e:
+        raise HTTPException(status_code=400, detail=str(e))
+
     doc_repo = DocumentRepository(session)
 
     # Determine document IDs to query

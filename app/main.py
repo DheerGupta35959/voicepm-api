@@ -34,6 +34,8 @@ from app.core.config import get_settings
 from app.core.database import get_async_sessionmaker, init_db
 from app.core.logging import configure_logging, register_observability, register_request_logging_middleware
 from app.core.middleware import TenantMiddleware
+from app.core.rate_limiter import RateLimitMiddleware
+from app.core.security_headers import SecurityHeadersMiddleware
 from app.models.document import Document
 
 
@@ -137,12 +139,13 @@ def create_app() -> FastAPI:
     )
 
     # Configure CORS
-    # Only allow all origins in development mode AND when cors_allow_all is explicitly enabled
+    # Note: When using cookies, allow_origins cannot be ["*"] and allow_credentials must be True
     if settings.environment == "development" and settings.cors_allow_all:
-        allow_origins = ["*"]
-        allow_methods = ["*"]
-        allow_headers = ["*"]
-        expose_headers = ["*"]
+        # In development with allow_all, use specific origins instead of "*" for cookie support
+        allow_origins = settings.cors_allow_origins
+        allow_methods = settings.cors_allow_methods
+        allow_headers = settings.cors_allow_headers
+        expose_headers = ["X-Request-ID"]
     else:
         allow_origins = settings.cors_allow_origins
         allow_methods = settings.cors_allow_methods
@@ -158,6 +161,12 @@ def create_app() -> FastAPI:
         expose_headers=expose_headers,
         max_age=settings.cors_max_age,
     )
+
+    # Add rate limiting middleware (early in stack)
+    app.add_middleware(RateLimitMiddleware, enabled=True)
+
+    # Add security headers middleware
+    app.add_middleware(SecurityHeadersMiddleware)
 
     # Add tenant middleware (must be after CORS)
     app.add_middleware(TenantMiddleware)

@@ -11,6 +11,9 @@ from app.core.config import get_settings
 from app.core.security import decode_token
 from app.core.tenancy import set_current_tenant_id
 
+# Cookie names for httpOnly cookie-based auth
+ACCESS_TOKEN_COOKIE = "voicepm_access_token"
+
 
 # Public paths that don't require authentication
 PUBLIC_PATHS: set[str] = {
@@ -72,14 +75,18 @@ class TenantMiddleware(BaseHTTPMiddleware):
         if _is_public_path(path):
             return await call_next(request)
 
-        # Extract Authorization header
+        # Extract token from Authorization header or cookie
+        token = None
         auth_header = request.headers.get("authorization", "")
-        if not auth_header.startswith("Bearer "):
-            # Let the endpoint handle authentication errors
-            return await call_next(request)
+        if auth_header.startswith("Bearer "):
+            token = auth_header[7:]  # Remove "Bearer " prefix
 
-        token = auth_header[7:]  # Remove "Bearer " prefix
+        # Fallback to cookie if no Bearer token
         if not token:
+            token = request.cookies.get(ACCESS_TOKEN_COOKIE)
+
+        if not token:
+            # Let the endpoint handle authentication errors
             return await call_next(request)
 
         # Decode and validate token

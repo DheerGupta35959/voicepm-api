@@ -12,6 +12,7 @@ from starlette.websockets import WebSocketState
 
 from app.core.config import Settings, get_settings
 from app.core.database import get_async_sessionmaker
+from app.core.input_validation import validate_upload_file
 from app.core.redis import get_redis_client
 from app.core.rbac import require_permission
 from app.core.security import decode_token
@@ -56,13 +57,21 @@ async def upload_document(
     session: AsyncSession = Depends(get_tenant_session),
     settings: Settings = Depends(get_settings),
 ) -> UploadResponse:
-    ext = _safe_extension(file.filename)
+    # Validate the uploaded file
+    try:
+        validated_file, _ = await validate_upload_file(
+            file, max_size_bytes=settings.max_upload_size_bytes()
+        )
+    except Exception as e:
+        raise HTTPException(status_code=400, detail=str(e))
+
+    ext = _safe_extension(validated_file.filename)
     if ext not in settings.allowed_extensions:
         raise HTTPException(
             status_code=400, detail="Unsupported file type. Allowed: PDF, TXT, MD, DOCX.")
 
     repo = DocumentRepository(session)
-    document = await repo.create_document(filename=file.filename or "uploaded")
+    document = await repo.create_document(filename=validated_file.filename or "uploaded")
 
     stored_name = f"{document.id}_{Path(file.filename or 'file').name}"
     file_path = settings.upload_dir / stored_name
